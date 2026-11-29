@@ -9,14 +9,21 @@ interface CategorySwitcherProps {
 }
 
 /** Names the current category; with several enabled categories it becomes a picker. */
-export default function CategorySwitcher({ categoryId, view }: CategorySwitcherProps) {
+export default function CategorySwitcher({
+  categoryId,
+  view,
+}: CategorySwitcherProps) {
   const navigate = useNavigate();
   const { countryCategories: categories } = useCountry();
   const current = categories?.find((category) => category.id === categoryId);
 
   if (categories.length < 2) {
     return (
-      <Typography color="primary" variant="overline" fontWeight={700} letterSpacing={1}>
+      <Typography
+        color="primary"
+        variant="overline"
+        sx={{ fontWeight: 700, letterSpacing: 1 }}
+      >
         {current?.name ?? "Job category"}
       </Typography>
     );
@@ -27,7 +34,11 @@ export default function CategorySwitcher({ categoryId, view }: CategorySwitcherP
       size="small"
       label="Category"
       value={current ? categoryId : ""}
-      onChange={(event) => navigate(`/categories/${event.target.value}${view === "diagrams" ? "/diagrams" : ""}`)}
+      onChange={(event) =>
+        navigate(
+          `/categories/${event.target.value}${view === "diagrams" ? "/diagrams" : ""}`,
+        )
+      }
       sx={{ width: 400, maxWidth: "100%", alignSelf: "flex-start", mb: 1 }}
     >
       {categories.map((category) => (

@@ -14,18 +14,43 @@ interface PageHeaderProps {
 }
 
 /** The same title block on every page, so people always know where they are and how to go back. */
-export default function PageHeader({ title, subtitle, eyebrow, back, actions }: PageHeaderProps) {
+export default function PageHeader({
+  title,
+  subtitle,
+  eyebrow,
+  back,
+  actions,
+}: PageHeaderProps) {
   return (
     <Box component="header" sx={{ mb: 3 }}>
       {back && (
-        <Link component={RouterLink} to={back.to} underline="hover" variant="body2" color="text.secondary" sx={{ display: "inline-block", mb: 1 }}>
+        <Link
+          component={RouterLink}
+          to={back.to}
+          underline="hover"
+          variant="body2"
+          color="text.secondary"
+          sx={{ display: "inline-block", mb: 1 }}
+        >
           ← {back.label}
         </Link>
       )}
-      <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ sm: "flex-end" }} gap={2}>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        sx={{
+          justifyContent: "space-between",
+          alignItems: { sm: "flex-end" },
+          gap: 2,
+        }}
+      >
         <Box sx={{ minWidth: 0 }}>
           {eyebrow && (
-            <Typography variant="overline" color="primary" component="p" sx={{ m: 0 }}>
+            <Typography
+              variant="overline"
+              color="primary"
+              component="p"
+              sx={{ m: 0 }}
+            >
               {eyebrow}
             </Typography>
           )}

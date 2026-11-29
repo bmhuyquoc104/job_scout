@@ -1,5 +1,16 @@
 import { useState, type DragEvent } from "react";
-import { Alert, Box, Button, Chip, LinearProgress, Paper, Stack, SvgIcon, TextField, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  LinearProgress,
+  Paper,
+  Stack,
+  SvgIcon,
+  TextField,
+  Typography,
+} from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import { ApiError, uploadCv } from "../api/client";
 import PageHeader from "../components/PageHeader";
@@ -7,12 +18,21 @@ import { loadCvSkills, loadCvYears, saveCvSkills } from "../utils/cvSkills";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 // Material "upload file" icon path, inlined to avoid a whole icon package.
-const UPLOAD = "M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm1 11h-2v3h-2v-3H9l3-3.5 3 3.5zM13 9V3.5L18.5 9H13z";
+const UPLOAD =
+  "M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm1 11h-2v3h-2v-3H9l3-3.5 3 3.5zM13 9V3.5L18.5 9H13z";
 
 const STEPS = [
   ["1", "Upload", "Choose your CV as a PDF."],
-  ["2", "We find your skills", "Only the IT skills it names, such as Python or Azure, are read."],
-  ["3", "See your jobs", "Open jobs are ranked for you, with skills worth adding."],
+  [
+    "2",
+    "We find your skills",
+    "Only the IT skills it names, such as Python or Azure, are read.",
+  ],
+  [
+    "3",
+    "See your jobs",
+    "Open jobs are ranked for you, with skills worth adding.",
+  ],
 ];
 
 export default function CvUpload() {
@@ -35,7 +55,9 @@ export default function CvUpload() {
       setYears(foundYears ?? null);
       setSkills(found);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "Unable to read your CV.");
+      setError(
+        reason instanceof ApiError ? reason.message : "Unable to read your CV.",
+      );
     } finally {
       setLoading(false);
     }
@@ -49,7 +71,16 @@ export default function CvUpload() {
   }
 
   return (
-    <Box component="main" sx={{ flex: 1, minWidth: 0, minHeight: 0, p: { xs: 2, md: 3 }, overflow: "auto" }}>
+    <Box
+      component="main"
+      sx={{
+        flex: 1,
+        minWidth: 0,
+        minHeight: 0,
+        p: { xs: 2, md: 3 },
+        overflow: "auto",
+      }}
+    >
       <Stack spacing={3} sx={{ maxWidth: 720 }}>
         <PageHeader
           title="My CV"
@@ -85,8 +116,10 @@ export default function CvUpload() {
           <SvgIcon color="primary" sx={{ fontSize: 40 }}>
             <path d={UPLOAD} />
           </SvgIcon>
-          <Typography fontWeight={600}>
-            {skills.length > 0 ? "Drop a new CV here to replace it" : "Drop your CV here"}
+          <Typography sx={{ fontWeight: 600 }}>
+            {skills.length > 0
+              ? "Drop a new CV here to replace it"
+              : "Drop your CV here"}
           </Typography>
           <Typography variant="body2" color="text.secondary">
             or click to choose a PDF (up to 5 MB, text based, not a scan)
@@ -108,13 +141,18 @@ export default function CvUpload() {
         {error && <Alert severity="error">{error}</Alert>}
 
         {skills.length > 0 && (
-          <Paper component="section" variant="outlined" aria-label="Skills found" sx={{ p: 2.5 }}>
+          <Paper
+            component="section"
+            variant="outlined"
+            aria-label="Skills found"
+            sx={{ p: 2.5 }}
+          >
             <Typography component="h2" variant="h6">
               {skills.length} skills found in your CV
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-              These are what jobs are matched on. If one is missing, check that your CV names it in
-              text.
+              These are what jobs are matched on. If one is missing, check that
+              your CV names it in text.
             </Typography>
             <TextField
               label="Years of experience"
@@ -122,21 +160,35 @@ export default function CvUpload() {
               size="small"
               value={years ?? ""}
               onChange={(event) => {
-                const next = event.target.value === "" ? null : Math.min(60, Math.max(0, Math.floor(Number(event.target.value))));
+                const next =
+                  event.target.value === ""
+                    ? null
+                    : Math.min(
+                        60,
+                        Math.max(0, Math.floor(Number(event.target.value))),
+                      );
                 setYears(next);
                 saveCvSkills(skills, next);
               }}
-              helperText={years === null ? "Not found in your CV. Add it so jobs asking for more experience rank lower." : "Read from your CV; change it if it is wrong."}
+              helperText={
+                years === null
+                  ? "Not found in your CV. Add it so jobs asking for more experience rank lower."
+                  : "Read from your CV; change it if it is wrong."
+              }
               slotProps={{ htmlInput: { min: 0, max: 60 } }}
               sx={{ mb: 2, width: 280 }}
             />
-            <Stack direction="row" gap={0.75} flexWrap="wrap">
+            <Stack direction="row" sx={{ gap: 0.75, flexWrap: "wrap" }}>
               {skills.map((skill) => (
                 <Chip key={skill} size="small" label={skill} />
               ))}
             </Stack>
-            <Stack direction="row" gap={1} sx={{ mt: 2.5 }}>
-              <Button component={RouterLink} to="/recommended-jobs" variant="contained">
+            <Stack direction="row" sx={{ gap: 1, mt: 2.5 }}>
+              <Button
+                component={RouterLink}
+                to="/recommended-jobs"
+                variant="contained"
+              >
                 See recommended jobs
               </Button>
               <Button
@@ -156,14 +208,30 @@ export default function CvUpload() {
         {skills.length === 0 && (
           <Box
             component="ol"
-            sx={{ m: 0, p: 0, listStyle: "none", display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" } }}
+            sx={{
+              m: 0,
+              p: 0,
+              listStyle: "none",
+              display: "grid",
+              gap: 2,
+              gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
+            }}
           >
             {STEPS.map(([number, title, text]) => (
-              <Paper component="li" key={number} variant="outlined" sx={{ p: 2 }}>
-                <Typography variant="caption" color="primary" fontWeight={700}>
+              <Paper
+                component="li"
+                key={number}
+                variant="outlined"
+                sx={{ p: 2 }}
+              >
+                <Typography
+                  variant="caption"
+                  color="primary"
+                  sx={{ fontWeight: 700 }}
+                >
                   Step {number}
                 </Typography>
-                <Typography fontWeight={600}>{title}</Typography>
+                <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
                 <Typography variant="body2" color="text.secondary">
                   {text}
                 </Typography>
@@ -173,8 +241,9 @@ export default function CvUpload() {
         )}
 
         <Typography variant="caption" color="text.secondary">
-          Privacy: the PDF is read in memory and discarded. Only the skill names and years above are kept, in this
-          browser, so they are gone if you clear site data or use another device.
+          Privacy: the PDF is read in memory and discarded. Only the skill names
+          and years above are kept, in this browser, so they are gone if you
+          clear site data or use another device.
         </Typography>
       </Stack>
     </Box>

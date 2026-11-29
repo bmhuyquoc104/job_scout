@@ -1,7 +1,22 @@
 import { useState } from "react";
-import { Box, Button, Checkbox, FormControlLabel, FormGroup, Radio, RadioGroup, TextField, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  FormGroup,
+  Radio,
+  RadioGroup,
+  TextField,
+  Typography,
+} from "@mui/material";
 import { SOURCE_LABELS, type JobSource, type JobStatus } from "../api/client";
-import { FIELD_LABELS, clearFilter, isFilterActive, type FilterField } from "../api/jobFilterFields";
+import {
+  FIELD_LABELS,
+  clearFilter,
+  isFilterActive,
+  type FilterField,
+} from "../api/jobFilterFields";
 import type { SalaryFilter, VisaFilter } from "../api/jobParams";
 import DebouncedField from "./DebouncedField";
 import { useJobTable } from "./JobTableContext";
@@ -30,7 +45,11 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
 
   function toggle(key: "arrangement" | "work_type", option: string) {
     const current = params[key];
-    update({ [key]: current.includes(option) ? current.filter((value) => value !== option) : [...current, option] });
+    update({
+      [key]: current.includes(option)
+        ? current.filter((value) => value !== option)
+        : [...current, option],
+    });
   }
 
   function checklist(key: "arrangement" | "work_type", known: string[] = []) {
@@ -41,7 +60,13 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
           <FormControlLabel
             key={option}
             label={option}
-            control={<Checkbox size="small" checked={params[key].includes(option)} onChange={() => toggle(key, option)} />}
+            control={
+              <Checkbox
+                size="small"
+                checked={params[key].includes(option)}
+                onChange={() => toggle(key, option)}
+              />
+            }
           />
         ))}
       </FormGroup>
@@ -65,27 +90,59 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
       break;
     case "status":
       control = (
-        <RadioGroup value={params.status} onChange={(event) => update({ status: event.target.value as JobStatus })}>
+        <RadioGroup
+          value={params.status}
+          onChange={(event) =>
+            update({ status: event.target.value as JobStatus })
+          }
+        >
           {STATUS_OPTIONS.map((option) => (
-            <FormControlLabel key={option.value} value={option.value} label={option.label} control={<Radio size="small" />} />
+            <FormControlLabel
+              key={option.value}
+              value={option.value}
+              label={option.label}
+              control={<Radio size="small" />}
+            />
           ))}
         </RadioGroup>
       );
       break;
     case "source":
       control = (
-        <RadioGroup value={params.source} onChange={(event) => update({ source: event.target.value as JobSource | "" })}>
-          {[["", "All sources"], ...Object.entries(SOURCE_LABELS)].map(([value, label]) => (
-            <FormControlLabel key={value} value={value} label={label} control={<Radio size="small" />} />
-          ))}
+        <RadioGroup
+          value={params.source}
+          onChange={(event) =>
+            update({ source: event.target.value as JobSource | "" })
+          }
+        >
+          {[["", "All sources"], ...Object.entries(SOURCE_LABELS)].map(
+            ([value, label]) => (
+              <FormControlLabel
+                key={value}
+                value={value}
+                label={label}
+                control={<Radio size="small" />}
+              />
+            ),
+          )}
         </RadioGroup>
       );
       break;
     case "visa":
       control = (
-        <RadioGroup value={params.visa} onChange={(event) => update({ visa: event.target.value as VisaFilter })}>
+        <RadioGroup
+          value={params.visa}
+          onChange={(event) =>
+            update({ visa: event.target.value as VisaFilter })
+          }
+        >
           {VISA_OPTIONS.map((option) => (
-            <FormControlLabel key={option.value} value={option.value} label={option.label} control={<Radio size="small" />} />
+            <FormControlLabel
+              key={option.value}
+              value={option.value}
+              label={option.label}
+              control={<Radio size="small" />}
+            />
           ))}
         </RadioGroup>
       );
@@ -99,9 +156,19 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
     case "salary":
       control = (
         <>
-          <RadioGroup value={params.salary} onChange={(event) => update({ salary: event.target.value as SalaryFilter })}>
+          <RadioGroup
+            value={params.salary}
+            onChange={(event) =>
+              update({ salary: event.target.value as SalaryFilter })
+            }
+          >
             {SALARY_OPTIONS.map((option) => (
-              <FormControlLabel key={option.value} value={option.value} label={option.label} control={<Radio size="small" />} />
+              <FormControlLabel
+                key={option.value}
+                value={option.value}
+                label={option.label}
+                control={<Radio size="small" />}
+              />
             ))}
           </RadioGroup>
           <Box sx={{ mt: 1 }}>
@@ -148,7 +215,11 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
       }}
       sx={{ px: 2, py: 1.25, width: 270 }}
     >
-      <Typography variant="overline" color="text.secondary" fontWeight={700}>
+      <Typography
+        variant="overline"
+        color="text.secondary"
+        sx={{ fontWeight: 700 }}
+      >
         Filter
       </Typography>
       <Box sx={{ mt: 0.5 }}>{control}</Box>
