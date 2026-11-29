@@ -94,3 +94,29 @@ def test_a_job_with_no_description_still_gets_a_pointer_to_the_original_listing(
 
 def test_job_bank_waits_longer_than_the_default_for_slow_pages() -> None:
     assert jobbank.client("CA").timeout == 60
+
+
+async def test_a_known_job_keeps_its_saved_description_without_fetching_its_page(
+    monkeypatch,
+) -> None:
+    class Response:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+    requested: list[str] = []
+
+    async def fake_request(http, method, url):
+        requested.append(url)
+        if "page=1" in url:
+            return Response(article("1", "Old") + article("2", "New"))
+        if "page=2" in url:
+            return Response("")
+        return Response('<span class="hidden" property="description">Fresh text</span>')
+
+    monkeypatch.setattr(jobbank.chrome_http, "request", fake_request)
+    monkeypatch.setattr(jobbank, "DETAIL_DELAY", 0)
+
+    [jobs] = [p async for p in jobbank.pages(None, "CA", known={"1": "Saved text"})]
+
+    assert {j["id"]: j["description"] for j in jobs} == {"1": "Saved text", "2": "Fresh text"}
+    assert not any(url.endswith("/1") for url in requested)
