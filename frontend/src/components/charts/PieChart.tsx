@@ -19,7 +19,10 @@ const RADIUS = 92;
 const CENTER = SIZE / 2;
 
 function pointAt(angle: number, radius = RADIUS) {
-  return { x: CENTER + radius * Math.cos(angle), y: CENTER + radius * Math.sin(angle) };
+  return {
+    x: CENTER + radius * Math.cos(angle),
+    y: CENTER + radius * Math.sin(angle),
+  };
 }
 
 /**
@@ -50,7 +53,10 @@ export default function PieChart({ title, slices }: PieChartProps) {
     }
   }
 
-  if (total === 0) return <Typography color="text.secondary">No open jobs to show.</Typography>;
+  if (total === 0)
+    return (
+      <Typography color="text.secondary">No open jobs to show.</Typography>
+    );
 
   let start = -Math.PI / 2;
   const arcs = parts.map((slice) => {
@@ -60,7 +66,11 @@ export default function PieChart({ title, slices }: PieChartProps) {
     const middle = start + angle / 2;
     const path = `M${CENTER},${CENTER} L${from.x},${from.y} A${RADIUS},${RADIUS} 0 ${angle > Math.PI ? 1 : 0} 1 ${to.x},${to.y} Z`;
     start += angle;
-    return { slice, path, push: { x: Math.cos(middle) * 5, y: Math.sin(middle) * 5 } };
+    return {
+      slice,
+      path,
+      push: { x: Math.cos(middle) * 5, y: Math.sin(middle) * 5 },
+    };
   });
 
   const focused = active === null ? null : parts[active];
@@ -73,10 +83,26 @@ export default function PieChart({ title, slices }: PieChartProps) {
       onKeyDown={onKeyDown}
       onFocus={() => setActive((current) => current ?? 0)}
       onBlur={() => setActive(null)}
-      sx={{ outline: "none", "&:focus-visible": { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 2, borderRadius: 1 } }}
+      sx={{
+        outline: "none",
+        "&:focus-visible": {
+          outline: `2px solid ${theme.palette.primary.main}`,
+          outlineOffset: 2,
+          borderRadius: 1,
+        },
+      }}
     >
-      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 3 }}>
-        <svg width={176} height={176} viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={title} style={{ flex: "none", overflow: "visible" }}>
+      <Box
+        sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 3 }}
+      >
+        <svg
+          width={176}
+          height={176}
+          viewBox={`0 0 ${SIZE} ${SIZE}`}
+          role="img"
+          aria-label={title}
+          style={{ flex: "none", overflow: "visible" }}
+        >
           {parts.length === 1 ? (
             <circle cx={CENTER} cy={CENTER} r={RADIUS} fill={parts[0].color} />
           ) : (
@@ -89,14 +115,22 @@ export default function PieChart({ title, slices }: PieChartProps) {
                 strokeWidth={2}
                 strokeLinejoin="round"
                 opacity={active === null || active === index ? 1 : 0.45}
-                transform={active === index ? `translate(${push.x} ${push.y})` : undefined}
+                transform={
+                  active === index
+                    ? `translate(${push.x} ${push.y})`
+                    : undefined
+                }
                 onPointerEnter={() => setActive(index)}
                 onPointerLeave={() => setActive(null)}
               />
             ))
           )}
         </svg>
-        <Box component="ul" aria-label="Legend" sx={{ flex: 1, minWidth: 190, m: 0, p: 0, listStyle: "none" }}>
+        <Box
+          component="ul"
+          aria-label="Legend"
+          sx={{ flex: 1, minWidth: 190, m: 0, p: 0, listStyle: "none" }}
+        >
           {parts.map((slice, index) => (
             <Box
               component="li"
@@ -113,14 +147,34 @@ export default function PieChart({ title, slices }: PieChartProps) {
                 bgcolor: active === index ? "action.hover" : "transparent",
               }}
             >
-              <Box sx={{ width: 10, height: 10, bgcolor: slice.color, borderRadius: "2px", flex: "none" }} />
-              <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }} noWrap>
+              <Box
+                sx={{
+                  width: 10,
+                  height: 10,
+                  bgcolor: slice.color,
+                  borderRadius: "2px",
+                  flex: "none",
+                }}
+              />
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                sx={{ flex: 1 }}
+                noWrap
+              >
                 {slice.label}
               </Typography>
-              <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: "tabular-nums" }}>
+              <Typography
+                variant="body2"
+                sx={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}
+              >
                 {formatCount(slice.value)}
               </Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ width: 34, textAlign: "right" }}>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ width: 34, textAlign: "right" }}
+              >
                 {formatShare(slice.value, total)}
               </Typography>
             </Box>
@@ -128,7 +182,12 @@ export default function PieChart({ title, slices }: PieChartProps) {
         </Box>
       </Box>
       {/* One readout for the part under the pointer or keyboard focus (or the total). */}
-      <Typography role="status" variant="body2" color="text.secondary" sx={{ mt: 1.5, minHeight: 22 }}>
+      <Typography
+        role="status"
+        variant="body2"
+        color="text.secondary"
+        sx={{ mt: 1.5, minHeight: 22 }}
+      >
         {focused
           ? `${focused.label}: ${formatCount(focused.value)} jobs (${formatShare(focused.value, total)})`
           : `${formatCount(total)} open jobs in total`}

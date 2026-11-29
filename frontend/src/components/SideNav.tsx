@@ -28,7 +28,8 @@ const ICONS = {
   trend: "M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z",
   cv: "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z",
   star: "M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z",
-  check: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z",
+  check:
+    "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z",
   swap: "M9.01 14H2v2h7.01v3L13 15l-3.99-4v3zm5.98-1v-3H22V8h-7.01V5L11 9l3.99 4z",
   menu: "M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z",
 };
@@ -59,40 +60,79 @@ export default function SideNav() {
   const { countryCategories } = useCountry();
 
   // Inside a category use that one; elsewhere fall back to the first of the chosen country.
-  const categoryId = useMatch("/categories/:categoryId/*")?.params.categoryId ?? countryCategories[0]?.id;
+  const categoryId =
+    useMatch("/categories/:categoryId/*")?.params.categoryId ??
+    countryCategories[0]?.id;
   const groups: { title: string; items: NavItem[] }[] = [
     {
       title: "Explore",
       items: [
-        { label: "Dashboard", icon: ICONS.home, to: "/", selected: pathname === "/" },
+        {
+          label: "Dashboard",
+          icon: ICONS.home,
+          to: "/",
+          selected: pathname === "/",
+        },
         {
           label: "Job postings",
           icon: ICONS.work,
           to: `/categories/${categoryId}`,
-          selected: pathname === `/categories/${categoryId}` || pathname.startsWith("/jobs/"),
+          selected:
+            pathname === `/categories/${categoryId}` ||
+            pathname.startsWith("/jobs/"),
           needsCategory: true,
         },
-        { label: "Diagrams", icon: ICONS.chart, to: `/categories/${categoryId}/diagrams`, selected: pathname.endsWith("/diagrams"), needsCategory: true },
-        { label: "Compare countries", icon: ICONS.trend, to: "/analytics", selected: pathname === "/analytics" },
+        {
+          label: "Diagrams",
+          icon: ICONS.chart,
+          to: `/categories/${categoryId}/diagrams`,
+          selected: pathname.endsWith("/diagrams"),
+          needsCategory: true,
+        },
+        {
+          label: "Compare countries",
+          icon: ICONS.trend,
+          to: "/analytics",
+          selected: pathname === "/analytics",
+        },
       ],
     },
     {
       title: "For you",
       items: [
-        { label: "My CV", icon: ICONS.cv, to: "/cv", selected: pathname === "/cv" },
+        {
+          label: "My CV",
+          icon: ICONS.cv,
+          to: "/cv",
+          selected: pathname === "/cv",
+        },
         {
           label: "Recommended",
           icon: ICONS.star,
           to: "/recommended-jobs",
-          selected: ["/recommended-jobs", "/top-jobs", "/top-visa-jobs"].includes(pathname),
+          selected: [
+            "/recommended-jobs",
+            "/top-jobs",
+            "/top-visa-jobs",
+          ].includes(pathname),
         },
       ],
     },
     {
       title: "Immigration",
       items: [
-        { label: "Priority lists", icon: ICONS.check, to: "/immigration", selected: pathname.startsWith("/immigration") },
-        { label: "Compare routes", icon: ICONS.swap, to: "/compare-routes", selected: pathname === "/compare-routes" },
+        {
+          label: "Priority lists",
+          icon: ICONS.check,
+          to: "/immigration",
+          selected: pathname.startsWith("/immigration"),
+        },
+        {
+          label: "Compare routes",
+          icon: ICONS.swap,
+          to: "/compare-routes",
+          selected: pathname === "/compare-routes",
+        },
       ],
     },
   ];
@@ -103,7 +143,14 @@ export default function SideNav() {
         component={RouterLink}
         to="/"
         onClick={() => setOpen(false)}
-        sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 0.5, py: 0.5, mb: 2 }}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1.5,
+          px: 0.5,
+          py: 0.5,
+          mb: 2,
+        }}
       >
         <Box
           aria-hidden
@@ -123,7 +170,10 @@ export default function SideNav() {
           JS
         </Box>
         <Box>
-          <Typography variant="subtitle1" fontWeight={750} lineHeight={1.2}>
+          <Typography
+            variant="subtitle1"
+            sx={{ fontWeight: 750, lineHeight: 1.2 }}
+          >
             Job Scout
           </Typography>
           <Typography variant="caption" color="text.secondary">
@@ -139,7 +189,18 @@ export default function SideNav() {
           key={group.title}
           disablePadding
           subheader={
-            <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: 2.5, px: 1.5, fontSize: 12, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+            <ListSubheader
+              disableSticky
+              sx={{
+                bgcolor: "transparent",
+                lineHeight: 2.5,
+                px: 1.5,
+                fontSize: 12,
+                fontWeight: 700,
+                letterSpacing: "0.06em",
+                textTransform: "uppercase",
+              }}
+            >
               {group.title}
             </ListSubheader>
           }
@@ -155,10 +216,25 @@ export default function SideNav() {
               onClick={() => setOpen(false)}
               sx={{ borderRadius: 1.5, mb: 0.25, px: 1.5, py: 0.75 }}
             >
-              <ListItemIcon sx={{ minWidth: 36, color: item.selected ? "primary.main" : "text.secondary" }}>
+              <ListItemIcon
+                sx={{
+                  minWidth: 36,
+                  color: item.selected ? "primary.main" : "text.secondary",
+                }}
+              >
                 <NavIcon path={item.icon} />
               </ListItemIcon>
-              <ListItemText primary={item.label} slotProps={{ primary: { fontWeight: item.selected ? 700 : 500, fontSize: 14.5 } }} />
+              <ListItemText
+                primary={item.label}
+                slotProps={{
+                  primary: {
+                    sx: {
+                      fontWeight: item.selected ? 700 : 500,
+                      fontSize: 14.5,
+                    },
+                  },
+                }}
+              />
             </ListItemButton>
           ))}
         </List>
@@ -168,22 +244,39 @@ export default function SideNav() {
 
   if (wide) {
     return (
-      <Paper variant="outlined" sx={{ flex: "none", width: WIDTH, overflowY: "auto", bgcolor: "background.paper" }}>
+      <Paper
+        variant="outlined"
+        sx={{
+          flex: "none",
+          width: WIDTH,
+          overflowY: "auto",
+          bgcolor: "background.paper",
+        }}
+      >
         {content}
       </Paper>
     );
   }
   return (
     <>
-      <Stack direction="row" alignItems="center" gap={1}>
-        <IconButton aria-label="Open menu" onClick={() => setOpen(true)} edge="start" color="primary">
+      <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+        <IconButton
+          aria-label="Open menu"
+          onClick={() => setOpen(true)}
+          edge="start"
+          color="primary"
+        >
           <NavIcon path={ICONS.menu} />
         </IconButton>
-        <Typography variant="subtitle1" fontWeight={750}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 750 }}>
           Job Scout
         </Typography>
       </Stack>
-      <Drawer open={open} onClose={() => setOpen(false)} slotProps={{ paper: { sx: { width: WIDTH } } }}>
+      <Drawer
+        open={open}
+        onClose={() => setOpen(false)}
+        slotProps={{ paper: { sx: { width: WIDTH } } }}
+      >
         {content}
       </Drawer>
     </>
