@@ -29,7 +29,7 @@ IT_NOC_CODES = (
     "21233", "21234", "22220", "22221", "22222",
 )  # fmt: skip
 SEARCH_URL = f"{BASE}/jobsearch/jobsearch?sort=D&" + "&".join(f"fn21={c}" for c in IT_NOC_CODES)
-MAX_PAGES = 60  # 25 jobs a page; about 45 pages are IT jobs today
+MAX_PAGES = 500  # 25 jobs a page; the list ends on the first empty page (about 300+ pages today)
 DETAIL_DELAY = 0.2  # seconds each request waits before freeing its slot
 DETAIL_CONCURRENCY = 5  # job pages fetched at once
 _ARTICLE = re.compile(r'<article id="article-(\d+)"(.*?)</article>', re.S)
@@ -89,14 +89,25 @@ async def _add_description(
         await asyncio.sleep(DETAIL_DELAY)
 
 
-async def pages(http: AsyncSession, country: str = "CA") -> AsyncIterator[list[dict[str, Any]]]:
+async def pages(
+    http: AsyncSession, country: str = "CA", known: dict[str, str] | None = None
+) -> AsyncIterator[list[dict[str, Any]]]:
+    """Every search page is read (reconcile needs the full list); `known` maps job id to the
+    description already saved, so only new jobs cost a detail-page request."""
+    known = known or {}
     limit = asyncio.Semaphore(DETAIL_CONCURRENCY)
     for number in range(1, MAX_PAGES + 1):
         response = await chrome_http.request(http, "GET", f"{SEARCH_URL}&page={number}")
         jobs = parse_search_page(response.text)
         if not jobs:
             return
-        await asyncio.gather(*(_add_description(http, limit, job) for job in jobs))
+        new = []
+        for job in jobs:
+            if job["id"] in known:
+                job["description"] = known[job["id"]]
+            else:
+                new.append(job)
+        await asyncio.gather(*(_add_description(http, limit, job) for job in new))
         yield jobs
     raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Exceeded {MAX_PAGES} Job Bank pages")
 

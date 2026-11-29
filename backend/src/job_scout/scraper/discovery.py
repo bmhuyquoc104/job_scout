@@ -185,6 +185,22 @@ JOB_BOARDS = {
 JOB_BOARD_DELAY = 1.0  # seconds between pages
 
 
+async def _saved_descriptions(
+    session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str
+) -> dict[str, str]:
+    description = JobDraft.raw_payload["description"].as_string()
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(JobDraft.external_id, description).where(
+                JobDraft.category_id == category_id,
+                JobDraft.source == source,
+                description.is_not(None),
+                description != "",
+            )
+        )
+    return {external_id: text for external_id, text in rows}
+
+
 async def discover_job_board(
     session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str
 ) -> DiscoverySummary:
@@ -204,8 +220,13 @@ async def discover_job_board(
     seen: set[str] = set()
     first_page = True
     try:
+        extra = {}
+        if source == "jobbank":  # skip the slow detail page of jobs already saved
+            extra["known"] = await _saved_descriptions(session_factory, category_id, source)
         async with board.client(category.country) as http:
-            async for page in board.pages(http, category.country):
+            page_number = 0
+            async for page in board.pages(http, category.country, **extra):
+                page_number += 1
                 rows: list[tuple[str, dict[str, Any]]] = []
                 for payload in page:
                     if payload["id"] not in seen:
@@ -218,6 +239,14 @@ async def discover_job_board(
                 first_page = False
                 await save_drafts(session_factory, category_id, rows, source=source)
                 summary.fetched += len(rows)
+                logger.info(
+                    "%s page %d: %d jobs, %d new, %d total",
+                    source,
+                    page_number,
+                    len(rows),
+                    sum(1 for job_id, _ in rows if job_id not in extra.get("known", {})),
+                    summary.fetched,
+                )
                 await asyncio.sleep(JOB_BOARD_DELAY)
     except AppError as exc:
         logger.error("%s discovery failed for %s: %s", source, category.slug, exc)
