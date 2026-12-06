@@ -30,5 +30,6 @@ async def request(http: AsyncSession, method: str, url: str, **kwargs: Any) -> R
         if not transient or attempt == MAX_ATTEMPTS - 1:
             hint = " (blocked)" if status in (403, 429) else ""
             raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"{url} failed: {error}{hint}")
-        await asyncio.sleep(2 * 2**attempt)
+        # A rate limit outlasts a network blip, so 429 waits much longer.
+        await asyncio.sleep((30 if status == 429 else 2) * 2**attempt)
     raise AssertionError("unreachable")
