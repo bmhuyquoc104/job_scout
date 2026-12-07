@@ -15,7 +15,6 @@ frontend/dist/
 *.tsbuildinfo
 backend/graphify-out/
 .eslintcache
-.pnpm-store/
 .opencode/
 .claude/*
 !.claude/skills/

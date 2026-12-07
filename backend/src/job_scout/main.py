@@ -32,7 +32,7 @@ app.include_router(chat_router, prefix="/api")
 
 
 def print_openapi() -> None:
-    """Print the API schema; the frontend generates its types from it (`pnpm gen:api`)."""
+    """Print the API schema; the frontend generates its types from it (`npm run gen:api`)."""
     print(json.dumps(app.openapi()))
 
 
