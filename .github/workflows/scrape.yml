@@ -19,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false # one failing source must not cancel the others
       matrix:
-        source: [seek, employmenthero, indeed, jobbank, arbeitnow, iamexpat]
+        # seek is blocked with 403 (Cloudflare); add it back once it is reachable again.
+        source: [employmenthero, indeed, jobbank, arbeitnow, iamexpat]
     defaults:
       run:
         working-directory: backend
