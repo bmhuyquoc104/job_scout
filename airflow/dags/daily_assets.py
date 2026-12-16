@@ -1,7 +1,8 @@
 from airflow.sdk import Asset, task
 
 DAILY_DAGS = [
-    "job_scout_seek_daily",
+    # SEEK is blocked with 403 (Cloudflare); re-enable once it is reachable again.
+    # "job_scout_seek_daily",
     "job_scout_employmenthero_daily",
     "job_scout_indeed_daily",
     "job_scout_glassdoor_daily",
