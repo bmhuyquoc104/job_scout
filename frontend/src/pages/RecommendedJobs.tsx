@@ -50,7 +50,6 @@ function Stat({ label, value }: { label: string; value: string }) {
 export default function RecommendedJobs() {
   const [skills] = useState(loadCvSkills);
   const [years] = useState(loadCvYears);
-  const [page, setPage] = useState(1);
   const {
     countries,
     country,
@@ -60,6 +59,11 @@ export default function RecommendedJobs() {
   } = useCountry();
   const [search, setSearch] = useSearchParams();
   const visaOnly = search.get("visa") === "1";
+  // The page belongs to one list: another country or filter starts again at the first.
+  const list = `${country}:${visaOnly}`;
+  const [paging, setPaging] = useState({ list, page: 1 });
+  const page = paging.list === list ? paging.page : 1;
+  const setPage = (value: number) => setPaging({ list, page: value });
   const {
     data: ranked,
     error,
@@ -181,7 +185,6 @@ export default function RecommendedJobs() {
                     setSearch(event.target.checked ? { visa: "1" } : {}, {
                       replace: true,
                     });
-                    setPage(1);
                   }}
                 />
               }

@@ -1,4 +1,5 @@
 import { sourceLabel } from "./client";
+import { SENIORITY_LABELS } from "./labels";
 import { DEFAULT_PARAMS, type JobParams } from "./jobParams";
 
 /** The columns that can be filtered, in table order. Each owns one or more URL parameters. */
@@ -9,6 +10,7 @@ export const FILTER_FIELDS = [
   "location",
   "arrangement",
   "work_type",
+  "seniority",
   "salary",
   "listed",
   "source",
@@ -23,6 +25,7 @@ const KEYS: Record<FilterField, (keyof JobParams)[]> = {
   location: ["location"],
   arrangement: ["arrangement"],
   work_type: ["work_type"],
+  seniority: ["seniority"],
   salary: ["salary", "min_salary"],
   listed: ["listed_from", "listed_to"],
   source: ["source"],
@@ -36,6 +39,7 @@ export const FIELD_LABELS: Record<FilterField, string> = {
   location: "Location",
   arrangement: "Arrangement",
   work_type: "Work type",
+  seniority: "Level",
   salary: "Salary",
   listed: "Date",
   source: "Source",
@@ -53,6 +57,11 @@ export function isFilterActive(params: JobParams, field: FilterField): boolean {
   });
 }
 
+/** True when anything other than sorting and paging narrows the table. */
+export function hasActiveFilters(params: JobParams): boolean {
+  return FILTER_FIELDS.some((field) => isFilterActive(params, field));
+}
+
 /** Parameter values that remove one column's filter. */
 export function clearFilter(field: FilterField): Partial<JobParams> {
   return Object.fromEntries(KEYS[field].map((key) => [key, DEFAULT_PARAMS[key]]));
@@ -67,7 +76,7 @@ const SALARY_LABELS = { any: "any", listed: "has a figure", unlisted: "no figure
 const VISA_LABELS = { any: "any", offered: "offered", not_mentioned: "not mentioned" };
 
 /** Short text for the active-filter chip of a column. */
-export function describeFilter(params: JobParams, field: FilterField): string {
+export function describeFilter(params: JobParams, field: FilterField, currency = "$"): string {
   switch (field) {
     case "position":
     case "company":
@@ -78,10 +87,12 @@ export function describeFilter(params: JobParams, field: FilterField): string {
     case "arrangement":
     case "work_type":
       return params[field].join(", ");
+    case "seniority":
+      return params.seniority.map((level) => SENIORITY_LABELS[level] ?? level).join(", ");
     case "salary":
       return [
         params.salary !== "any" ? SALARY_LABELS[params.salary] : "",
-        params.min_salary ? `at least $${Number(params.min_salary).toLocaleString("en-NZ")}/yr` : "",
+        params.min_salary ? `at least ${currency}${Number(params.min_salary).toLocaleString("en-NZ")}/yr` : "",
       ]
         .filter(Boolean)
         .join(", ");

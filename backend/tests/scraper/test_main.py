@@ -8,6 +8,7 @@ import pytest
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.scraper import main as scraper_main
 from job_scout.scraper import phases
+from job_scout.scraper.summary import ScrapeSummary
 
 SCAN_STARTED_AT = datetime(2026, 10, 18, 2, 0, tzinfo=UTC)
 
@@ -73,23 +74,27 @@ async def test_value_error_from_a_phase_is_not_reported_as_a_timestamp_problem(
     assert "timestamp" not in caplog.text
 
 
-async def test_enrich_phase_returns_failure_when_drafts_remain_failed(
+async def test_a_run_fails_only_when_every_listing_failed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def enrich(_: str, __: str) -> SimpleNamespace:
-        return SimpleNamespace(fetched=2, eligible=1, ineligible=0, failed=1)
+    async def enrich(_: str, __: str) -> ScrapeSummary:
+        return ScrapeSummary(
+            category_id=uuid4(), fetched=2, eligible=0, ineligible=0, failed=2, attempted=2
+        )
 
     monkeypatch.setattr(scraper_main, "enrich_phase", enrich)
 
     assert await scraper_main.run_once("ict", "enrich") == 1
 
 
-@pytest.mark.parametrize(("failed", "expected"), [(0, 0), (2, 1)])
-async def test_full_run_exits_nonzero_when_listings_failed(
+@pytest.mark.parametrize(("failed", "expected"), [(0, 0), (1, 0), (2, 1)])
+async def test_full_run_exits_nonzero_only_on_a_systemic_failure(
     monkeypatch: pytest.MonkeyPatch, failed: int, expected: int
 ) -> None:
-    async def run_all(_: str, __: str) -> SimpleNamespace:
-        return SimpleNamespace(fetched=2, eligible=0, ineligible=0, failed=failed)
+    async def run_all(_: str, __: str) -> ScrapeSummary:
+        return ScrapeSummary(
+            category_id=uuid4(), fetched=2, eligible=0, ineligible=0, failed=failed, attempted=2
+        )
 
     monkeypatch.setattr(scraper_main, "run_all_phases", run_all)
 
@@ -152,9 +157,9 @@ async def test_reconcile_phase_rejects_an_invalid_timestamp(
 async def test_the_source_option_reaches_the_phase(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[str, str]] = []
 
-    async def run_all(slug: str, source: str) -> SimpleNamespace:
+    async def run_all(slug: str, source: str) -> ScrapeSummary:
         seen.append((slug, source))
-        return SimpleNamespace(fetched=1, eligible=1, ineligible=0, failed=0)
+        return ScrapeSummary(category_id=uuid4(), fetched=1, eligible=1, ineligible=0, failed=0)
 
     monkeypatch.setattr(scraper_main, "run_all_phases", run_all)
 

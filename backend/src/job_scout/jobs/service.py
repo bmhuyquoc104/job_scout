@@ -19,6 +19,7 @@ from job_scout.jobs.schemas import (
     SourceBreakdown,
     SourceCount,
 )
+from job_scout.jobs.titles import has_word, title_words
 
 # Closing time of the current closure; NULL while the job is open (even if it closed before).
 _closed_at = case(
@@ -61,14 +62,18 @@ _SORT_KEYS: dict[str, ColumnElement[Any]] = {
 }
 
 
-def _filters(category_id: UUID, query: JobQuery) -> list[ColumnElement[bool]]:
-    filters = [Job.category_id == category_id]
+def job_filters(query: JobQuery, category_id: UUID | None = None) -> list[ColumnElement[bool]]:
+    """What a JobQuery narrows to, in one category or (None) across all of them."""
+    filters = [] if category_id is None else [Job.category_id == category_id]
     if query.status != "all":
         filters.append(Job.is_active.is_(query.status == "open"))
     if query.source:
         filters.append(Job.source == query.source)
+    if query.position:
+        words = sorted(set(title_words(query.position)))
+        # Nothing word-like ("&"): look for the text itself.
+        filters += [has_word(w) for w in words] or [_contains(Job.position, query.position)]
     for column, term in (
-        (Job.position, query.position),
         (Job.company_name, query.company),
         (Job.location, query.location),
     ):
@@ -103,7 +108,7 @@ async def list_category_jobs(
 ) -> PaginatedJobs:
     category = await require_enabled_category(session, category_id)
 
-    filters = _filters(category_id, query)
+    filters = job_filters(query, category_id)
     total = await session.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
     key = _SORT_KEYS[query.sort]
     primary = key.asc() if query.order == "asc" else key.desc()

@@ -22,6 +22,7 @@ import {
   getGreenList,
   getGreenListChanges,
   type GreenListChange,
+  type GreenListResponse,
   type GreenListRole,
 } from "../api/client";
 import { Link as RouterLink } from "react-router-dom";
@@ -88,9 +89,11 @@ function describeChange(change: GreenListChange): string {
   }
 }
 
-const baseColumns: GridColDef<GreenListRole>[] = [
+type Labels = GreenListResponse["labels"];
+
+const baseColumns = (codeLabel: string): GridColDef<GreenListRole>[] => [
   { field: "title", headerName: "Role", flex: 1.6, minWidth: 220 },
-  { field: "anzsco_code", headerName: "ANZSCO", width: 110 },
+  { field: "anzsco_code", headerName: codeLabel, width: 150 },
   { field: "industry", headerName: "Industry", flex: 1, minWidth: 180 },
 ];
 
@@ -128,32 +131,25 @@ const listsColumn: GridColDef<GreenListRole> = {
 
 function RoleDialog({
   role,
-  hasTiers,
+  labels,
   onClose,
 }: {
   role: GreenListRole | null;
-  hasTiers: boolean;
+  labels: Labels | null;
   onClose: () => void;
 }) {
-  const sections: [string, string][] = role
-    ? hasTiers
+  const sections: [string, string][] =
+    role && labels
       ? [
-          ["Pathway to residence", role.pathway],
-          ["Green List requirements", role.requirements],
+          [labels.pathway_label, role.pathway.replaceAll("; ", "\n")],
+          [labels.requirements_label, role.requirements],
           [
             "Engineering degrees (Washington and Sydney Accords)",
             role.engineering_degrees,
           ],
           ["Note", role.note],
         ]
-      : [
-          [
-            "Visas this occupation can be used for",
-            role.pathway.replaceAll("; ", "\n"),
-          ],
-          ["Skills assessment", role.requirements],
-        ]
-    : [];
+      : [];
   return (
     <Dialog
       open={role !== null}
@@ -174,7 +170,7 @@ function RoleDialog({
               {role.lists.length > 0 && <ListChips lists={role.lists} />}
             </Stack>
             <Typography variant="body2" color="text.secondary">
-              ANZSCO {role.anzsco_code} · {role.industry}
+              {labels?.code_label}: {role.anzsco_code} · {role.industry}
             </Typography>
           </DialogTitle>
           <DialogContent dividers>
@@ -297,7 +293,7 @@ export default function Immigration() {
   const [open, setOpen] = useState<GreenListRole | null>(null);
 
   const roles = useMemo(() => data?.roles ?? [], [data]);
-  const hasTiers = (data?.tier_1 ?? 0) + (data?.tier_2 ?? 0) > 0;
+  const hasTiers = data?.labels.tiered ?? false;
   const listNames = useMemo(
     () =>
       Object.keys(data?.list_counts ?? {}).sort(
@@ -306,10 +302,11 @@ export default function Immigration() {
       ),
     [data],
   );
-  // Australia opens on CSOL, the employer-sponsored list; a country switch resets the choice.
-  const defaultFilter = listNames.includes("CSOL") ? "CSOL" : "all";
+  // A country switch resets the choice.
   const active =
-    (filter.country === country ? filter.value : null) ?? defaultFilter;
+    (filter.country === country ? filter.value : null) ??
+    data?.labels.default_filter ??
+    "all";
   const industries = useMemo(
     () =>
       [...new Set(roles.map((role) => role.industry))].filter(Boolean).sort(),
@@ -346,20 +343,7 @@ export default function Immigration() {
         title={data?.list_name ?? "Immigration occupations"}
         subtitle={
           <>
-            {hasTiers ? (
-              <>
-                Roles {countryName} needs people for. <b>Tier 1</b> roles can
-                lead to residence straight away (Straight to Residence);{" "}
-                <b>Tier 2</b> roles after 2 years of work (Work to Residence).
-              </>
-            ) : (
-              <>
-                Occupations {countryName} lists for skilled migration.{" "}
-                <b>CSOL</b> roles can be sponsored by an employer; the other
-                lists relate to skilled and regional visas. Select a role to see
-                its visas.
-              </>
-            )}
+            {data?.labels.intro}
             {data?.synced_at &&
               ` Last checked ${shortDate(data.synced_at)}; it is refreshed monthly.`}
           </>
@@ -466,7 +450,10 @@ export default function Immigration() {
             <DataGrid
               aria-label={`${data.list_name} roles`}
               rows={visible}
-              columns={[...baseColumns, hasTiers ? tierColumn : listsColumn]}
+              columns={[
+                ...baseColumns(data.labels.code_label),
+                hasTiers ? tierColumn : listsColumn,
+              ]}
               pageSizeOptions={[25, 50, 100]}
               initialState={{
                 pagination: { paginationModel: { pageSize: 25 } },
@@ -495,7 +482,7 @@ export default function Immigration() {
       )}
       <RoleDialog
         role={open}
-        hasTiers={hasTiers}
+        labels={data?.labels ?? null}
         onClose={() => setOpen(null)}
       />
     </Box>

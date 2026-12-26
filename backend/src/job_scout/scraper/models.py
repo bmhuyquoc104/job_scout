@@ -29,7 +29,7 @@ class JobDraft(Base):
         ),
         UniqueConstraint("category_id", "source", "external_id"),
         CheckConstraint(
-            "status IN ('pending', 'eligible', 'ineligible', 'failed')",
+            "status IN ('pending', 'eligible', 'ineligible', 'failed', 'delisted')",
             name="valid_status",
         ),
     )

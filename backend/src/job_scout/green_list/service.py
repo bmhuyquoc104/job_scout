@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from job_scout.core.countries import COUNTRIES
 from job_scout.green_list.models import GreenListEvent, GreenListEventType, GreenListRole
+from job_scout.green_list.parsing import SALARY_THRESHOLD
 from job_scout.green_list.routes import matching_roles
 from job_scout.green_list.schemas import (
     CountryRoutes,
@@ -12,6 +13,7 @@ from job_scout.green_list.schemas import (
     GreenListChangesResponse,
     GreenListResponse,
     GreenListRoleItem,
+    ListLabels,
     RouteRole,
     RoutesResponse,
 )
@@ -52,6 +54,7 @@ async def get_green_list(session: AsyncSession, country: str = "NZ") -> GreenLis
         country=country,
         list_name=COUNTRIES[country].occupation_list_name,
         source_name=COUNTRIES[country].immigration_body,
+        labels=ListLabels.model_validate(COUNTRIES[country].listing),
         list_counts=dict(Counter(name for role in roles for name in role.lists)),
         synced_at=max((role.last_seen_at for role in roles), default=None),
         tier_1=sum(role.tier == 1 for role in roles),
@@ -127,7 +130,7 @@ async def get_titles(session: AsyncSession) -> list[str]:
     titles = await session.scalars(
         select(GreenListRole.title).where(
             GreenListRole.is_active.is_(True),
-            GreenListRole.industry.not_like("Salary threshold%"),
+            GreenListRole.industry.not_like(f"{SALARY_THRESHOLD}%"),
         )
     )
     unique: dict[str, str] = {}

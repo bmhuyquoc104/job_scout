@@ -36,6 +36,9 @@ async def list_categories(session: AsyncSession) -> list[CategoryItem]:
             seek_classification_id=category.seek_classification_id,
             country=category.country,
             country_name=COUNTRIES[category.country].name,
+            currency=COUNTRIES[category.country].currency,
+            immigration_body=COUNTRIES[category.country].immigration_body,
+            employer_check=COUNTRIES[category.country].employer_check,
             active_job_count=active_job_count,
         )
         for category, active_job_count in rows

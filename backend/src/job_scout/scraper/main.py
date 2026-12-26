@@ -44,7 +44,7 @@ async def run_once(
         summary.ineligible,
         summary.failed,
     )
-    return int(summary.failed > 0)
+    return int(summary.systemic_failure)
 
 
 def main() -> None:

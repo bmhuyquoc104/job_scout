@@ -13,8 +13,8 @@ from curl_cffi.requests import AsyncSession
 from job_scout.config import settings
 from job_scout.core.countries import COUNTRIES
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.scraper import chrome_http, employmenthero
-from job_scout.scraper.normalization import NormalizedListing, get_pay_period
+from job_scout.scraper import http_client
+from job_scout.scraper.normalization import NormalizedListing, get_pay_period, html_description
 
 API_URL = "https://apis.indeed.com/graphql"
 SEARCH_TERM = "IT"
@@ -133,7 +133,7 @@ def client(country: str = "NZ") -> AsyncSession:
     if not settings.indeed_api_key:
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "INDEED_API_KEY is not set")
     locale = COUNTRIES[country].seek_locale  # Indeed uses the same en-XX locale names
-    return chrome_http.client(
+    return http_client.client(
         {
             **_HEADERS,
             "accept-language": f"{locale},en;q=0.9",
@@ -178,7 +178,7 @@ def parse_search(
 async def pages(http: AsyncSession, country: str = "NZ") -> AsyncIterator[list[dict[str, Any]]]:
     cursor: str | None = None
     for _ in range(MAX_PAGES):
-        response = await chrome_http.request(
+        response = await http_client.request(
             http, "POST", API_URL, json={"query": build_query(cursor, country)}
         )
         payloads, cursor = parse_search(response.json(), country)
@@ -230,4 +230,4 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
 
 def build_description(payload: dict[str, Any]) -> str:
     html = (payload.get("description") or {}).get("html")
-    return employmenthero.build_description({"description": html})
+    return html_description(str(html or ""))

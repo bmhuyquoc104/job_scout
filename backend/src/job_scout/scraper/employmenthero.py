@@ -6,20 +6,30 @@ Only the job pages are read (never the site's /wp-json API, which robots.txt dis
 """
 
 import asyncio
-import html
 import json
+import logging
 import re
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
-from job_scout.core.errors import AppError, ErrorCode
-from job_scout.scraper.normalization import NormalizedListing, get_pay_period
+from job_scout.categories.models import Category
+from job_scout.core.errors import AppError, ErrorCode, SourceRequestError
+from job_scout.scraper import http_client
+from job_scout.scraper.normalization import (
+    NormalizedListing,
+    Page,
+    get_pay_period,
+    html_description,
+)
 
+logger = logging.getLogger(__name__)
+MAX_PAGES = 50  # shortcut: a safety cap; the board is a few pages per sector.
+DELAY = 1.0  # seconds between requests to their site
 BASE_URL = "https://employmenthero.com"
 USER_AGENT = "job-scout-personal/0.1"
-MAX_ATTEMPTS = 3
 # New Zealand's board lives under /nz/; Australia's is at the root, so the "/jobs/" must follow
 # the host directly or an NZ link would be picked up as an Australian one.
 _SLUGS = {
@@ -43,20 +53,7 @@ def client() -> httpx.AsyncClient:
 
 
 async def _get(http: httpx.AsyncClient, url: str, params: dict[str, str] | None = None) -> str:
-    for attempt in range(MAX_ATTEMPTS):
-        try:
-            response = await http.get(url, params=params)
-            response.raise_for_status()
-            return response.text
-        except (httpx.TransportError, httpx.HTTPStatusError) as exc:
-            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
-            transient = status == 0 or status == 429 or status >= 500
-            if not transient or attempt == MAX_ATTEMPTS - 1:
-                raise AppError(
-                    ErrorCode.SCRAPE_SOURCE_ERROR, f"Employment Hero request failed: {exc!r}"
-                ) from exc
-            await asyncio.sleep(2 * 2**attempt)
-    raise AssertionError("unreachable")
+    return (await http_client.request(http, "GET", url, params=params)).text
 
 
 async def fetch_list_page(
@@ -70,11 +67,8 @@ async def fetch_job_page(http: httpx.AsyncClient, slug: str, country: str = "NZ"
     """The job page, or None if it 404s (taken down since it was listed)."""
     try:
         return await _get(http, job_url(slug, country))
-    except AppError as exc:
-        if (
-            isinstance(exc.__cause__, httpx.HTTPStatusError)
-            and exc.__cause__.response.status_code == 404
-        ):
+    except SourceRequestError as exc:
+        if exc.status == 404:
             return None
         raise
 
@@ -101,12 +95,7 @@ def parse_job_posting(page_html: str, slug: str, country: str = "NZ") -> dict[st
 
 
 def build_description(payload: dict[str, Any]) -> str:
-    text = html.unescape(str(payload.get("description") or ""))
-    text = re.sub(r"(?i)<li[^>]*>", "• ", text)
-    text = re.sub(r"(?i)<br\s*/?>|</(?:p|li|h\d|div|ul|ol)>", "\n", text)
-    text = html.unescape(re.sub(r"<[^>]+>", "", text))
-    lines = (re.sub(r"[ \t ]+", " ", line).strip() for line in text.splitlines())
-    return "\n".join(line for line in lines if line)
+    return html_description(str(payload.get("description") or ""))
 
 
 def _salary_label(payload: dict[str, Any]) -> str:
@@ -144,3 +133,30 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
         pay_period=get_pay_period(salary_label),
         url=str(payload.get("url") or ""),
     )
+
+
+async def listing(category: Category) -> AsyncIterator[Page]:
+    """Every job on the board for the category's sector, ending at a page with nothing new."""
+    if category.employmenthero_sector_id is None:
+        raise AppError(ErrorCode.CATEGORY_NOT_FOUND)
+    seen: set[str] = set()
+    async with client() as http:
+        for number in range(1, MAX_PAGES + 1):
+            page_html = await fetch_list_page(
+                http, category.employmenthero_sector_id, number, category.country
+            )
+            slugs = [s for s in parse_job_slugs(page_html, category.country) if s not in seen]
+            if not slugs:
+                return
+            rows: Page = []
+            for slug in slugs:
+                await asyncio.sleep(DELAY)
+                job_html = await fetch_job_page(http, slug, category.country)
+                if job_html is None:
+                    logger.info("Employment Hero job %s is gone; skipping", slug)
+                    continue
+                rows.append((slug, parse_job_posting(job_html, slug, category.country)))
+            seen.update(slugs)
+            yield rows
+            await asyncio.sleep(DELAY)
+    raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Exceeded {MAX_PAGES} Employment Hero pages")

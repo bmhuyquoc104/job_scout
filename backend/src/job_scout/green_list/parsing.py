@@ -46,6 +46,9 @@ def html_to_text(html: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+SALARY_THRESHOLD = "Salary threshold"  # `industry` prefix: a pay rule, not an occupation
+
+
 @dataclass(frozen=True)
 class RoleRecord:
     record_id: str

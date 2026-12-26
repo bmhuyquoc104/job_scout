@@ -6,7 +6,7 @@ from math import log
 from typing import Any
 
 from pypdf import PdfReader
-from pypdf.errors import PyPdfError
+from pypdf.errors import DependencyError, PyPdfError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,7 +34,7 @@ def read_cv(content: bytes) -> CvSkills:
     try:
         reader = PdfReader(BytesIO(content))
         text = " ".join(page.extract_text() or "" for page in reader.pages[:MAX_PAGES])
-    except (PyPdfError, ValueError, KeyError) as exc:  # corrupt or encrypted PDF
+    except (PyPdfError, DependencyError, ValueError, KeyError) as exc:  # corrupt or encrypted PDF
         raise AppError(ErrorCode.INVALID_CV_FILE, repr(exc)) from exc
     if not text.strip():
         raise AppError(ErrorCode.CV_UNREADABLE)

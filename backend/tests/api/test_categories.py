@@ -18,6 +18,9 @@ async def test_categories_returns_enabled_category_with_active_job_count(
             "slug": "ict",
             "country": "NZ",
             "country_name": "New Zealand",
+            "currency": "$",
+            "immigration_body": "Immigration New Zealand",
+            "employer_check": True,
             "seek_classification_id": "6281",
             "active_job_count": 2,
         }

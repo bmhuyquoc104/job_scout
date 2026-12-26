@@ -16,6 +16,7 @@ const QUICK: FilterField[] = [
   "source",
   "arrangement",
   "work_type",
+  "seniority",
   "salary",
   "listed",
 ];

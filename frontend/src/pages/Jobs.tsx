@@ -5,13 +5,13 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { getCategoryJobs, getJobFacets } from "../api/client";
 import {
   PAGE_SIZE,
-  hasActiveFilters,
   parseParams,
   toApiQuery,
   toSearchParams,
   type JobParams,
   type SortKey,
 } from "../api/jobParams";
+import { hasActiveFilters } from "../api/jobFilterFields";
 import { useApi } from "../api/useApi";
 import ActiveFilters from "../components/ActiveFilters";
 import CategorySwitcher from "../components/CategorySwitcher";
@@ -25,7 +25,7 @@ import { jobColumns } from "../components/jobColumns";
 
 export default function Jobs() {
   const { categoryId = "" } = useParams();
-  const { country } = useCountry();
+  const { employerCheck, immigrationBody } = useCountry();
   // Source, arrangement and work type fit only on wide screens; their filters stay in the bar above.
   const wide = useMediaQuery("(min-width:1500px)");
   const compact = useMediaQuery("(max-width:700px)"); // phones: company and location move under the title
@@ -70,10 +70,10 @@ export default function Jobs() {
       >
         <CategorySwitcher categoryId={categoryId} view="postings" />
         <PageHeader
-          title={country === "NZ" ? "Accredited jobs" : "Jobs"}
+          title={employerCheck ? "Accredited jobs" : "Jobs"}
           subtitle={
-            country === "NZ"
-              ? "Open and closed ads from employers accredited by Immigration New Zealand."
+            employerCheck
+              ? `Open and closed ads from employers accredited by ${immigrationBody}.`
               : "Open and closed ads for this category."
           }
         />

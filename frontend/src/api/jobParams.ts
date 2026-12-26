@@ -27,6 +27,7 @@ export interface JobParams {
   location: string;
   arrangement: string[];
   work_type: string[];
+  seniority: string[];
   salary: SalaryFilter;
   min_salary: string;
   visa: VisaFilter;
@@ -47,6 +48,7 @@ export const DEFAULT_PARAMS: JobParams = {
   location: "",
   arrangement: [],
   work_type: [],
+  seniority: [],
   salary: "any",
   min_salary: "",
   visa: "any",
@@ -87,6 +89,7 @@ export function parseParams(search: URLSearchParams): JobParams {
     location: search.get("location") ?? "",
     arrangement: search.getAll("arrangement"),
     work_type: search.getAll("work_type"),
+    seniority: search.getAll("seniority"),
     salary: pick(search.get("salary"), SALARIES, DEFAULT_PARAMS.salary),
     min_salary: search.get("min_salary") ?? "",
     visa: pick(search.get("visa"), VISAS, DEFAULT_PARAMS.visa),
@@ -111,22 +114,4 @@ export function toApiQuery(params: JobParams): string {
   const search = toSearchParams(params);
   search.set("limit", String(PAGE_SIZE));
   return search.toString();
-}
-
-/** True when anything other than sorting and paging narrows the table. */
-export function hasActiveFilters(params: JobParams): boolean {
-  return (
-    params.status !== DEFAULT_PARAMS.status ||
-    params.source !== "" ||
-    params.position !== "" ||
-    params.company !== "" ||
-    params.location !== "" ||
-    params.arrangement.length > 0 ||
-    params.work_type.length > 0 ||
-    params.salary !== DEFAULT_PARAMS.salary ||
-    params.min_salary !== "" ||
-    params.visa !== DEFAULT_PARAMS.visa ||
-    params.listed_from !== "" ||
-    params.listed_to !== ""
-  );
 }

@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from job_scout.jobs.sources import JOB_SOURCES
-from job_scout.scraper import discovery, enrichment
+from job_scout.scraper.sources import SOURCES
 
 
 @pytest.mark.parametrize("table", ["job", "job_draft"])
@@ -31,12 +31,5 @@ async def test_database_check_allows_exactly_the_declared_sources(
     assert set(re.findall(r"'([a-z_]+)'", definition)) == set(JOB_SOURCES)
 
 
-@pytest.mark.parametrize("source", list(JOB_SOURCES))
-def test_every_declared_source_can_be_scraped_and_enriched(source: str) -> None:
-    assert source in enrichment.SOURCES
-    assert callable(discovery.discoverer(source))
-
-
-def test_unknown_source_is_rejected_instead_of_silently_scraped() -> None:
-    with pytest.raises(KeyError):
-        discovery.discoverer("nope")
+def test_every_declared_source_can_be_scraped_and_enriched() -> None:
+    assert set(SOURCES) == set(JOB_SOURCES)

@@ -202,7 +202,7 @@ export default function ChatWidget() {
                 <IconButton
                   size="small"
                   aria-label="Start a new chat"
-                  disabled={asking}
+                  disabled={asking || !!pending}
                   onClick={startNewChat}
                 >
                   <Icon path={ICONS.restart} />

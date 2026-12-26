@@ -1,6 +1,7 @@
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from job_scout.core.countries import COUNTRIES
 from job_scout.green_list.parsing import parse_record
 from job_scout.green_list.sync import apply_sync
 from tests.green_list.conftest import TIER_1, TIER_2, inz_record
@@ -15,10 +16,19 @@ def roles(*specs: tuple[str, str, str]):
 async def test_an_empty_table_returns_zeros(green_api: AsyncClient) -> None:
     body = (await green_api.get("/api/green-list")).json()
 
+    nz = COUNTRIES["NZ"]
     assert body == {
         "country": "NZ",
         "list_name": "Green List",
         "source_name": "Immigration New Zealand",
+        "labels": {
+            "intro": nz.listing.intro,
+            "code_label": "ANZSCO",
+            "pathway_label": "Pathway to residence",
+            "requirements_label": "Green List requirements",
+            "tiered": True,
+            "default_filter": "all",
+        },
         "list_counts": {},
         "synced_at": None,
         "tier_1": 0,

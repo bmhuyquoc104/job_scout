@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from typing import Any
@@ -9,7 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from job_scout.core.errors import AppError
+from job_scout.core.errors import AppError, ErrorCode
 from job_scout.scraper import discovery, glassdoor, indeed
 from job_scout.scraper.models import JobDraft
 
@@ -131,7 +132,7 @@ def fake_pages(*pages: list[dict[str, Any]], fail_after: int | None = None) -> A
     async def pages_gen(_: object, __: str) -> AsyncIterator[list[dict[str, Any]]]:
         for number, page in enumerate(pages):
             if fail_after is not None and number >= fail_after:
-                raise AppError(discovery.ErrorCode.SCRAPE_SOURCE_ERROR, "boom")
+                raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "boom")
             yield page
 
     return pages_gen
@@ -153,7 +154,7 @@ def no_real_clients(monkeypatch: pytest.MonkeyPatch) -> None:
     async def no_sleep(_: float) -> None:
         return None
 
-    monkeypatch.setattr(discovery.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
 
 @pytest.mark.parametrize(("source", "module"), [("indeed", indeed), ("glassdoor", glassdoor)])
@@ -168,7 +169,7 @@ async def test_discovery_saves_drafts_for_every_listed_job(
     page2 = [{"id": "b", "title": "B"}, {"id": "c", "title": "C"}]  # b repeats across pages
     monkeypatch.setattr(module, "pages", fake_pages(page1, page2))
 
-    summary = await discovery.discover_job_board(factory, category_id, source)
+    summary = await discovery.discover(factory, category_id, source)
 
     async with factory() as session:
         drafts = (await session.scalars(select(JobDraft).order_by(JobDraft.external_id))).all()
@@ -187,7 +188,7 @@ async def test_discovery_fails_closed_when_a_page_cannot_be_read(
     monkeypatch.setattr(indeed, "pages", fake_pages([{"id": "a"}], [{"id": "b"}], fail_after=1))
 
     with pytest.raises(AppError):
-        await discovery.discover_job_board(factory, category_id, "indeed")
+        await discovery.discover(factory, category_id, "indeed")
 
 
 async def test_discovery_fails_closed_when_the_first_page_has_no_jobs(
@@ -197,7 +198,7 @@ async def test_discovery_fails_closed_when_the_first_page_has_no_jobs(
     monkeypatch.setattr(glassdoor, "pages", fake_pages([]))
 
     with pytest.raises(AppError):
-        await discovery.discover_job_board(factory, category_id, "glassdoor")
+        await discovery.discover(factory, category_id, "glassdoor")
 
 
 def test_indeed_links_and_search_follow_the_country() -> None:

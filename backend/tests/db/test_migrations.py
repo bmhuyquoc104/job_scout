@@ -395,3 +395,33 @@ async def test_job_analysis_columns_are_backfilled(
         ["docker", "fastapi", "python"],
         6,
     )
+
+
+async def test_downgrading_delisted_drafts_does_not_queue_them_again(
+    connection: asyncpg.Connection, async_test_database_url: str
+) -> None:
+    await connection.execute("DELETE FROM job_draft WHERE external_id = 'delisted-test'")
+    await connection.execute(
+        """
+        INSERT INTO job_draft (category_id, external_id, raw_payload, status)
+        SELECT id, 'delisted-test', '{}', 'delisted' FROM category WHERE slug = 'ict'
+        """
+    )
+    backend_dir = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "DATABASE_URL": async_test_database_url}
+
+    def alembic(*args: str) -> None:
+        command = ["uv", "run", "alembic", *args]
+        result = subprocess.run(command, cwd=backend_dir, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+
+    try:
+        alembic("downgrade", "f4c8e2a6b013")
+        row = await connection.fetchrow(
+            "SELECT status, attempts FROM job_draft WHERE external_id = 'delisted-test'"
+        )
+    finally:
+        alembic("upgrade", "head")
+        await connection.execute("DELETE FROM job_draft WHERE external_id = 'delisted-test'")
+
+    assert (row["status"], row["attempts"]) == ("failed", 3)

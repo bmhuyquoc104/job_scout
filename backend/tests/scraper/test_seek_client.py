@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from job_scout.core.errors import AppError, ErrorCode
-from job_scout.scraper import seek_client
+from job_scout.core.errors import AppError, ErrorCode, SourceRequestError
+from job_scout.scraper import http_client, seek_client
 
 
 async def test_fetch_search_page_sends_category_and_pagination_parameters() -> None:
@@ -81,7 +81,7 @@ async def _fetch_with_responses(
     async def fake_sleep(delay: float) -> None:
         sleeps.append(delay)
 
-    monkeypatch.setattr(seek_client.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(http_client.asyncio, "sleep", fake_sleep)
     category = SimpleNamespace(seek_classification_id="6281", country="NZ")
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         result = await seek_client.fetch_search_page(client, category, 1)
@@ -95,7 +95,7 @@ async def test_fetch_search_page_retries_transient_server_errors_with_backoff(
 
     assert result == {"data": [], "totalCount": 0}
     assert calls == 3
-    assert sleeps == [2, 4]
+    assert sleeps == [2, 60]
 
 
 async def test_fetch_search_page_gives_up_after_three_attempts(
@@ -104,7 +104,7 @@ async def test_fetch_search_page_gives_up_after_three_attempts(
     with pytest.raises(AppError) as error:
         await _fetch_with_responses(monkeypatch, [500])
     assert error.value.code is ErrorCode.SCRAPE_SOURCE_ERROR
-    assert isinstance(error.value.__cause__, httpx.HTTPStatusError)
+    assert isinstance(error.value, SourceRequestError) and error.value.status == 500
 
 
 async def test_fetch_search_page_does_not_retry_client_errors(
@@ -115,7 +115,7 @@ async def test_fetch_search_page_does_not_retry_client_errors(
     async def fake_sleep(delay: float) -> None:
         sleeps.append(delay)
 
-    monkeypatch.setattr(seek_client.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(http_client.asyncio, "sleep", fake_sleep)
     with pytest.raises(AppError):
         await _fetch_with_responses(monkeypatch, [404])
     assert sleeps == []

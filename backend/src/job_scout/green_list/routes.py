@@ -7,23 +7,20 @@ so roles are matched on their distinctive words: seniority and very common words
 import re
 
 from job_scout.green_list.models import GreenListRole
+from job_scout.green_list.parsing import SALARY_THRESHOLD
+from job_scout.jobs.titles import LEVEL_WORDS, singular
 
 MAX_PER_COUNTRY = 8
 MAX_SUBSET_WORDS = 5  # a longer role name is a sentence, not a name a title can sit inside
 # Words too common to show that two titles are the same job.
-_GENERIC = {
-    "senior", "junior", "lead", "principal", "staff", "head", "chief", "associate", "assistant",
-    "intern", "graduate", "trainee", "and", "of", "the", "for", "in", "nec", "ii", "iii", "sr",
-    "jr", "engineer", "manager", "specialist", "analyst", "officer", "technician", "consultant",
-    "worker", "professional", "m", "w", "d", "f",
-}  # fmt: skip
+_GENERIC = LEVEL_WORDS | set(
+    "associate assistant trainee nec engineer manager specialist analyst officer "
+    "technician consultant worker professional m w d f".split()
+)
 
 
 def distinctive_words(text: str) -> set[str]:
-    words = {
-        w[:-1] if len(w) > 3 and w.endswith("s") else w
-        for w in re.findall(r"[a-z0-9]+", text.lower())
-    }
+    words = {singular(w) for w in re.findall(r"[a-z0-9]+", text.lower())}
     return (words - _GENERIC) or words
 
 
@@ -36,7 +33,7 @@ def matching_roles(title: str, roles: list[GreenListRole]) -> list[GreenListRole
     wanted = distinctive_words(title)
     scored: list[tuple[float, GreenListRole]] = []
     for role in roles:
-        if role.industry.startswith("Salary threshold"):
+        if role.industry.startswith(SALARY_THRESHOLD):
             scored.append((2.0, role))
             continue
         own = distinctive_words(role.title)

@@ -5,6 +5,7 @@ import httpx
 import pytest
 from freezegun import freeze_time
 from httpx import AsyncClient
+from sqlalchemy import update
 
 from job_scout.categories.models import Category
 from job_scout.chat.router import get_llm_client
@@ -550,3 +551,73 @@ async def test_a_question_naming_no_country_keeps_the_one_from_the_chat(
     )
 
     assert f"Country: {COUNTRIES[category.country].name}" in response.json()["understood"]
+
+
+async def test_filters_do_not_change_how_a_compared_title_is_matched(
+    api_context: Context,
+) -> None:
+    client, _, jobs = api_context
+    async for session in app.dependency_overrides[get_session]():
+        await session.execute(
+            update(Job).where(Job.id == jobs[0].id).values(position="Engineer (Data)")
+        )
+        await session.commit()
+
+    async def count(message: str) -> str:
+        return (await _ask(client, message, "AU"))["reply"].split("New Zealand: ")[1].split()[0]
+
+    plain = await count("data engineer jobs in new zealand and canada")
+    filtered = await count("senior data engineer jobs in new zealand and canada")
+
+    assert (plain, filtered) == ("1", "1")
+
+
+async def test_a_rescued_follow_up_keeps_the_country_from_the_conversation(
+    api_context: Context, model_on: None
+) -> None:
+    client, _, _ = api_context
+    received = _use_fake_model({**PLAN, "countries": [], "title": "kubernetes"})
+
+    response = await client.post(
+        "/api/chat",
+        json={
+            "message": "what about kubernetes ones",
+            "country": "AU",
+            "earlier": ["jobs in canada"],
+        },
+    )
+
+    assert received, "the model was not asked"
+    assert response.json()["understood"][0] == "Country: Canada"
+
+
+async def test_a_rescued_follow_up_keeps_the_spelling_correction(
+    api_context: Context, model_on: None
+) -> None:
+    client, _, _ = api_context
+    _use_fake_model({**PLAN, "countries": [], "title": ""})
+
+    response = await client.post(
+        "/api/chat",
+        json={"message": "what about kubernetes ones", "earlier": ["enginer jobs in new zealand"]},
+    )
+
+    assert "Title: engineer" in response.json()["understood"]
+
+
+async def test_a_date_window_alone_narrows_a_country_comparison(api_context: Context) -> None:
+    client, _, _ = api_context
+
+    body = await _ask(client, "jobs in new zealand and canada last week", "AU")
+
+    assert "- New Zealand: 0 open jobs" in body["reply"]
+
+
+async def test_the_jobs_list_ignores_the_same_level_words_as_the_comparison(
+    api_context: Context,
+) -> None:
+    client, _, _ = api_context
+
+    body = await _ask(client, "staff engineer jobs in new zealand", "NZ")
+
+    assert "Found 2 open jobs" in body["reply"]

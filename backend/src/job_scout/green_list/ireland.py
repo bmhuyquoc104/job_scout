@@ -12,8 +12,8 @@ import zipfile
 from xml.etree import ElementTree
 
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.green_list.parsing import RoleRecord, html_to_text
-from job_scout.scraper import chrome_http
+from job_scout.green_list.parsing import SALARY_THRESHOLD, RoleRecord, html_to_text
+from job_scout.scraper import http_client
 
 LIST_URL = "https://enterprise.gov.ie/en/publications/publication-files/critical-skills-occupations-list.docx"
 PERMIT_URL = (
@@ -95,7 +95,7 @@ def _threshold(slug: str, title: str, amount: str, pathway: str) -> RoleRecord:
         record_id=slug,
         title=title,
         anzsco_code=f"€{amount}",
-        industry="Salary threshold",
+        industry=SALARY_THRESHOLD,
         tier=None,
         pathway=pathway,
         requirements="Minimum annual remuneration; a 2-year job offer",
@@ -136,9 +136,9 @@ def parse_permit_page(page: str) -> list[RoleRecord]:
 async def fetch_occupations() -> list[RoleRecord]:
     """The list's employments and the salary thresholds. Raises rather than return a partial
     list, because a partial list would make the sync look like roles had been removed."""
-    async with chrome_http.client() as http:
-        listing = await chrome_http.request(http, "GET", LIST_URL)
-        permit = await chrome_http.request(http, "GET", PERMIT_URL)
+    async with http_client.client() as http:
+        listing = await http_client.request(http, "GET", LIST_URL)
+        permit = await http_client.request(http, "GET", PERMIT_URL)
     roles = parse_csol_docx(listing.content)
     if len(roles) < MIN_ROLES:
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Only {len(roles)} occupations in the list")

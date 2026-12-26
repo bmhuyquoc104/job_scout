@@ -12,48 +12,33 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_scout.core.countries import COUNTRIES
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.scraper import (
-    arbeitnow,
-    chrome_http,
-    employmenthero,
-    glassdoor,
-    iamexpat,
-    immigration_client,
-    ind_register,
-    indeed,
-    jobbank,
-    seek_client,
-)
+from job_scout.scraper import http_client, immigration_client, ind_register
 from job_scout.scraper.immigration_client import extract_immigration_fields
 from job_scout.scraper.models import JobDraft
-from job_scout.scraper.normalization import (
-    build_description,
-    normalize_listing,
-    normalize_text,
-)
+from job_scout.scraper.normalization import normalize_text
 from job_scout.scraper.persistence import get_enabled_category, save_outcome
+from job_scout.scraper.sources import SOURCES
 from job_scout.scraper.summary import ScrapeSummary
 
 logger = logging.getLogger(__name__)
-# Per source: how to read a draft payload and how to build its description.
-SOURCES = {
-    "seek": (normalize_listing, build_description),
-    "employmenthero": (employmenthero.normalize_listing, employmenthero.build_description),
-    "indeed": (indeed.normalize_listing, indeed.build_description),
-    "glassdoor": (glassdoor.normalize_listing, glassdoor.build_description),
-    "jobbank": (jobbank.normalize_listing, jobbank.build_description),
-    "arbeitnow": (arbeitnow.normalize_listing, arbeitnow.build_description),
-    "iamexpat": (iamexpat.normalize_listing, iamexpat.build_description),
-}
 MAX_ENRICH_ATTEMPTS = 3  # failed drafts are retried this many times, then left for a payload change
 
 
-async def _full_seek_description(http: HttpSession, external_id: str, country: str) -> str | None:
-    """The full ad, or None to keep the search teaser (a missing description never fails a job)."""
+async def _full_description(
+    source: str, http: HttpSession, external_id: str, country: str
+) -> str | None:
+    """The full ad, or None to keep the listing's (a missing full ad never fails a job)."""
+    fetch = SOURCES[source].full_description
+    assert fetch is not None  # `http` is only opened for sources that have one
     try:
-        return await seek_client.fetch_description(http, external_id, country)
+        return await fetch(http, external_id, country)
     except AppError as exc:
-        logger.warning("SEEK %s: full description unavailable, using teaser: %s", external_id, exc)
+        logger.warning(
+            "%s %s: full description unavailable, using the listing's own: %s",
+            source,
+            external_id,
+            exc,
+        )
         return None
 
 
@@ -65,12 +50,12 @@ async def process_listing(
     immigration_page: Page | None,
     accreditation_cache: dict[str, dict[str, Any]],
     source: str = "seek",
-    seek_http: HttpSession | None = None,
+    full_http: HttpSession | None = None,
     country: str = "NZ",
     recognised_sponsors: set[str] | None = None,
 ) -> str:
     """Enrich one draft. `immigration_page` is None for a country with no employer check."""
-    normalize, describe = SOURCES[source]
+    spec = SOURCES[source]
     if payload.get("id") is None or str(payload.get("id")) == "":
         await save_outcome(
             session_factory,
@@ -85,7 +70,7 @@ async def process_listing(
     immigration_result: dict[str, Any] | None = None
     crashed = False
     try:
-        listing = normalize(payload, country) if source == "seek" else normalize(payload)
+        listing = spec.normalize(payload, country)
         if immigration_page is None:
             eligible = True
         else:
@@ -102,10 +87,10 @@ async def process_listing(
         if eligible:
             if immigration_result is not None:
                 fields = extract_immigration_fields(immigration_result)
-            description = describe(payload)
-            if seek_http is not None:
+            description = spec.describe(payload)
+            if full_http is not None:
                 description = (
-                    await _full_seek_description(seek_http, external_id, country) or description
+                    await _full_description(source, full_http, external_id, country) or description
                 )
             if not description:
                 raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "Listing has no description")
@@ -119,13 +104,13 @@ async def process_listing(
             **fields,
         }
     except AppError as exc:
-        logger.error("Failed to enrich SEEK listing %s: %s", external_id, exc)
+        logger.error("Failed to enrich %s listing %s: %s", source, external_id, exc)
         error = exc.code
     except ValidationError:
-        logger.exception("Malformed SEEK listing %s", external_id)
+        logger.exception("Malformed %s listing %s", source, external_id)
         error = ErrorCode.SCRAPE_SOURCE_ERROR
     except Exception as exc:
-        logger.exception("Failed to enrich SEEK listing %s", external_id)
+        logger.exception("Failed to enrich %s listing %s", source, external_id)
         error = ErrorCode.INTERNAL_ERROR
         crashed = "page crashed" in f"{exc} {exc.__cause__}".lower()
     else:
@@ -195,7 +180,7 @@ async def enrich(
         return summary
 
     logger.info("Starting enrichment for %s: %d pending draft(s)", category.slug, len(drafts))
-    seek_http = chrome_http.client() if source == "seek" else None
+    full_http = http_client.client() if SOURCES[source].full_description else None
     accreditation_cache: dict[str, dict[str, Any]] = {}
     recognised_sponsors: set[str] | None = None
     if category.country == "NL":
@@ -208,6 +193,7 @@ async def enrich(
         immigration_page = await browser.new_page() if browser else None
         for external_id, payload in drafts:
             summary.fetched += 1
+            summary.attempted += 1
             logger.info(
                 "Enriching listing %d/%d (%s): %s",
                 summary.fetched,
@@ -223,7 +209,7 @@ async def enrich(
                 immigration_page,
                 accreditation_cache,
                 source,
-                seek_http,
+                full_http,
                 category.country,
                 recognised_sponsors,
             )
@@ -261,9 +247,9 @@ async def enrich(
     except AppError:
         raise
     except Exception as exc:
-        logger.exception("SEEK listing enrichment failed for category %s", category_id)
+        logger.exception("%s enrichment failed for category %s", source, category_id)
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR) from exc
     finally:
-        if seek_http is not None:
-            await seek_http.close()
+        if full_http is not None:
+            await full_http.close()
     return summary

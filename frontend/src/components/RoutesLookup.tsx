@@ -10,8 +10,8 @@ export default function RoutesLookup() {
   return (
     <Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: 760 }}>
-        Pick a role from the list, or type any job title, to compare New Zealand, Australia, Canada, Germany, Ireland and the Netherlands: whether the role is on each
-        country&apos;s priority list, the routes that apply to any job, and the salary thresholds in Germany, Ireland and the Netherlands.
+        Pick a role from the list, or type any job title, to compare countries: whether the role is on each
+        country&apos;s priority list, the routes that apply to any job, and any salary thresholds.
       </Typography>
       <TitlePicker title={title} onChange={setTitle} />
       {query ? (

@@ -52,3 +52,11 @@ class AppError(Exception):
     @property
     def message(self) -> str:
         return ERROR_CATALOG[self.code].message
+
+
+class SourceRequestError(AppError):
+    """A request to an external site that failed for good; `status` is 0 for a network error."""
+
+    def __init__(self, detail: str, status: int) -> None:
+        super().__init__(ErrorCode.SCRAPE_SOURCE_ERROR, detail)
+        self.status = status

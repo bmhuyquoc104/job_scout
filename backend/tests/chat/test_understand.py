@@ -198,7 +198,7 @@ def test_the_see_all_link_carries_the_search_as_jobs_page_filters() -> None:
     for part in ("position=python", "visa=offered", "min_salary=80000", "arrangement=Remote"):
         assert part in url
     assert "listed_from=2026-11-14" in url
-    assert "seniority" not in url
+    assert "seniority=senior" in url
 
 
 def test_yesterday_is_a_one_day_search_not_a_month_trend() -> None:

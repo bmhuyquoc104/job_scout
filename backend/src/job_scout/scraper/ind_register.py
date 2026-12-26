@@ -11,7 +11,7 @@ import html
 import re
 
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.scraper import chrome_http
+from job_scout.scraper import http_client
 
 URL = "https://ind.nl/en/public-register-recognised-sponsors/public-register-work"
 MIN_NAMES = 1000  # the register lists about 13,000; far fewer means the page changed shape
@@ -45,8 +45,8 @@ def is_recognised_sponsor(company: str, names: set[str]) -> bool:
 
 
 async def fetch_register() -> set[str]:
-    async with chrome_http.client() as http:
-        response = await chrome_http.request(http, "GET", URL)
+    async with http_client.client() as http:
+        response = await http_client.request(http, "GET", URL)
     names = parse_register(response.text)
     if len(names) < MIN_NAMES:
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Only {len(names)} sponsors on the page")

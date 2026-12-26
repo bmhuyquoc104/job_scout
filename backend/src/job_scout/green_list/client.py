@@ -1,4 +1,3 @@
-import asyncio
 from typing import Any
 
 import httpx
@@ -6,11 +5,11 @@ from pydantic import BaseModel, ValidationError
 
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.green_list.parsing import RoleRecord, parse_record
+from job_scout.scraper import http_client
 
 URL = "https://www.immigration.govt.nz/_list-collection-search/api/as/v1/engines/--engine--/search.json"
 LIST_IDENTIFIER = "list-4ded06ebc2"  # the Green List's id in Immigration NZ's list search
 PAGE_SIZE = 300  # the whole list (about 215 roles) fits in one page
-MAX_ATTEMPTS = 3
 
 
 class _Page(BaseModel):
@@ -36,19 +35,7 @@ async def fetch_green_list(http: httpx.AsyncClient) -> list[RoleRecord]:
         "page": {"size": PAGE_SIZE, "current": 1},
         "sort": [{"title": "asc"}],
     }
-    for attempt in range(MAX_ATTEMPTS):
-        try:
-            response = await http.post(URL, json=payload)
-            response.raise_for_status()
-            break
-        except (httpx.TransportError, httpx.HTTPStatusError) as exc:
-            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
-            transient = status == 0 or status == 429 or status >= 500
-            if not transient or attempt == MAX_ATTEMPTS - 1:
-                raise AppError(
-                    ErrorCode.SCRAPE_SOURCE_ERROR, f"Green List request failed: {exc!r}"
-                ) from exc
-            await asyncio.sleep(2 * 2**attempt)
+    response = await http_client.request(http, "POST", URL, json=payload)
     try:
         body = _Response.model_validate(response.json())
     except (ValueError, ValidationError) as exc:

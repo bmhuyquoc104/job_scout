@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from job_scout.scraper.discovery import discoverer, reconcile_active_jobs
+from job_scout.scraper.discovery import discover, reconcile_active_jobs
 from job_scout.scraper.enrichment import enrich
 from job_scout.scraper.models import JobDraft
 from job_scout.scraper.summary import ScrapeSummary
@@ -12,7 +12,7 @@ from job_scout.scraper.summary import ScrapeSummary
 async def run(
     session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str = "seek"
 ) -> ScrapeSummary:
-    discovery = await discoverer(source)(session_factory, category_id)
+    discovery = await discover(session_factory, category_id, source)
     await reconcile_active_jobs(session_factory, category_id, discovery.scan_started_at, source)
     enrichment = await enrich(session_factory, category_id, source)
 
@@ -35,4 +35,5 @@ async def run(
         eligible=counts.get("eligible", 0),
         ineligible=counts.get("ineligible", 0),
         failed=enrichment.failed,
+        attempted=enrichment.attempted,
     )
