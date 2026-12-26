@@ -1,21 +1,30 @@
 """One job title compared across the countries: how many open jobs, what they pay, where from."""
 
+from typing import Any
+
 from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from job_scout.categories.models import Category
 from job_scout.core.countries import COUNTRIES
-from job_scout.green_list.routes import distinctive_words
 from job_scout.jobs.models import Job
-from job_scout.jobs.schemas import CountryJobStats, CountryVisaStats, JobComparison
+from job_scout.jobs.schemas import CountryJobStats, CountryVisaStats, JobComparison, JobQuery
+from job_scout.jobs.service import job_filters
+from job_scout.jobs.titles import core_words, has_word
 
 
-async def compare_job(session: AsyncSession, title: str) -> JobComparison:
-    """Open jobs whose title contains all the distinctive words of `title`, per country."""
-    # shortcut: every distinctive word must appear (so a long title finds few jobs); loosen to
-    # "most words" if people search with full ad titles.
-    words = sorted(distinctive_words(title))
-    matches = [Job.position.ilike(f"%{word}%") for word in words]
+async def compare_job(
+    session: AsyncSession, title: str, filters: dict[str, Any] | None = None
+) -> JobComparison:
+    """Open jobs whose title has every word of `title` (level words aside), per country."""
+    wanted = sorted(set(core_words(title)))
+    # shortcut: every word must appear (so a long title finds few jobs); loosen to "most words"
+    # if people search with full ad titles.
+    matches = [
+        Category.enabled.is_(True),
+        *(has_word(word) for word in wanted),
+        *job_filters(JobQuery(status="all", **(filters or {}))),
+    ]
     base = (
         select(
             Category.country,
@@ -134,7 +143,7 @@ async def visa_by_country(session: AsyncSession) -> list[CountryVisaStats]:
                     Category.country, func.count(), func.count().filter(Job.visa_sponsor.is_(True))
                 )
                 .join(Category, Category.id == Job.category_id)
-                .where(Job.is_active.is_(True))
+                .where(Job.is_active.is_(True), Category.enabled.is_(True))
                 .group_by(Category.country)
             )
         ).all()

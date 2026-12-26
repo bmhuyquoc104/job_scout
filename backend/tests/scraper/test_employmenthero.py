@@ -126,7 +126,7 @@ async def test_discovery_saves_drafts_for_every_listed_job(
     eh_site.update(page1=list_page("job-a", "job-b"), page2=list_page("job-c"))
     eh_site.update({"job-a": job_page("A"), "job-b": job_page("B"), "job-c": job_page("C")})
 
-    summary = await discovery.discover_employmenthero(factory, category_id)
+    summary = await discovery.discover(factory, category_id, "employmenthero")
 
     async with factory() as session:
         drafts = (await session.scalars(select(JobDraft).order_by(JobDraft.external_id))).all()
@@ -146,7 +146,7 @@ async def test_discovery_fails_closed_when_a_job_page_cannot_be_read(
     eh_site.update(page1=list_page("job-a", "job-missing"), **{"job-a": job_page()})
 
     with pytest.raises(AppError):
-        await discovery.discover_employmenthero(factory, category_id)
+        await discovery.discover(factory, category_id, "employmenthero")
 
 
 async def test_discovery_skips_a_job_that_was_taken_down_after_listing(
@@ -162,7 +162,7 @@ async def test_discovery_skips_a_job_that_was_taken_down_after_listing(
 
     monkeypatch.setattr(employmenthero, "fetch_job_page", fetch_job)
 
-    summary = await discovery.discover_employmenthero(factory, category_id)
+    summary = await discovery.discover(factory, category_id, "employmenthero")
 
     assert summary.fetched == 1
 
@@ -172,7 +172,7 @@ async def test_discovery_fails_closed_when_the_first_page_has_no_jobs(
 ) -> None:
     factory, category_id = scrape_db
     with pytest.raises(AppError):
-        await discovery.discover_employmenthero(factory, category_id)
+        await discovery.discover(factory, category_id, "employmenthero")
 
 
 async def test_full_run_promotes_only_accredited_employers(

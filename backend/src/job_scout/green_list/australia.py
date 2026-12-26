@@ -11,7 +11,7 @@ from typing import Any
 
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.green_list.parsing import RoleRecord, html_to_text
-from job_scout.scraper import chrome_http
+from job_scout.scraper import http_client
 
 URL = "https://immi.homeaffairs.gov.au/visas/working-in-australia/skill-occupation-list"
 MIN_ROLES = 300  # the page lists about 700; far fewer means it changed shape, not that they left
@@ -83,8 +83,8 @@ def parse_occupations_page(page: str) -> list[RoleRecord]:
 async def fetch_occupations() -> list[RoleRecord]:
     """Every occupation on the page. Raises rather than return a partial list, because a partial
     list would make the sync look like occupations had been removed."""
-    async with chrome_http.client() as http:
-        response = await chrome_http.request(http, "GET", URL)
+    async with http_client.client() as http:
+        response = await http_client.request(http, "GET", URL)
     roles = parse_occupations_page(response.text)
     if len(roles) < MIN_ROLES:
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Only {len(roles)} occupations on the page")

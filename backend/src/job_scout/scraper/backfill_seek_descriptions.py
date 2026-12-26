@@ -19,7 +19,7 @@ from job_scout.core.errors import AppError
 from job_scout.core.logging import configure_logging
 from job_scout.database import engine, session_factory
 from job_scout.jobs.models import Job
-from job_scout.scraper import chrome_http
+from job_scout.scraper import http_client
 from job_scout.scraper.seek_client import fetch_description
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ async def backfill(limit: int | None, delay: float) -> tuple[int, int, int]:
 
     logger.info("Backfilling %d active SEEK jobs", len(jobs))
     updated = skipped = failed = streak = 0
-    async with chrome_http.client() as http:
+    async with http_client.client() as http:
         for done, (job_id, external_id, country) in enumerate(jobs, 1):
             if done % 25 == 0:
                 logger.info("%d/%d (updated=%d failed=%d)", done, len(jobs), updated, failed)

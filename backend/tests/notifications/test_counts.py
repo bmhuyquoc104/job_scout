@@ -1,12 +1,11 @@
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_scout.categories.models import Category
-from job_scout.jobs.models import Job, JobEvent
+from job_scout.jobs.models import JobEvent
 from job_scout.notifications.service import event_counts, run_results
 from tests.scraper.helpers import make_job
 
@@ -14,12 +13,8 @@ SINCE = datetime(2026, 11, 17, 10, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-async def db(async_test_database_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(async_test_database_url)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with factory() as session:
-        await session.execute(delete(JobEvent))
-        await session.execute(delete(Job))
+async def db(db_factory: async_sessionmaker[AsyncSession]) -> async_sessionmaker[AsyncSession]:
+    async with db_factory() as session:
         category = await session.scalar(select(Category).where(Category.slug == "ict"))
         assert category is not None
         for external_id, source, event, when in [
@@ -39,14 +34,7 @@ async def db(async_test_database_url: str) -> AsyncIterator[async_sessionmaker[A
                 JobEvent(job_id=job.id, category_id=category.id, event_type=event, occurred_at=when)
             )
         await session.commit()
-    try:
-        yield factory
-    finally:
-        async with factory() as session:
-            await session.execute(delete(JobEvent))
-            await session.execute(delete(Job))
-            await session.commit()
-        await engine.dispose()
+    return db_factory
 
 
 async def test_event_counts_are_per_source_since_the_run_started(

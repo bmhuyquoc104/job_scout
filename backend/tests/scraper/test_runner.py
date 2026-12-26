@@ -84,8 +84,8 @@ async def test_scrape_commits_draft_before_enrichment_and_upserts_clean_job(
 
     assert (first.fetched, first.eligible, first.failed) == (1, 1, 0)
     assert (second.fetched, second.eligible, second.failed) == (1, 1, 0)
-    assert "Starting SEEK discovery for Information & Communication Technology (ict)" in caplog.text
-    assert "SEEK page 1 for ict: 1 listing(s) returned" in caplog.text
+    assert "Starting seek discovery for ict" in caplog.text
+    assert "seek page 1: 1 jobs, 1 new, 1 total" in caplog.text
     assert "Discovered listing 1 (seek-1): Data Engineer" in caplog.text
     assert "Enriching listing 1/1 (seek-1): Data Engineer" in caplog.text
     assert "Finished listing 1/1 (seek-1): eligible" in caplog.text

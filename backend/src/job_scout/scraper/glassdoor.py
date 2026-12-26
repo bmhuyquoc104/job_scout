@@ -13,8 +13,8 @@ from curl_cffi.requests import AsyncSession
 from job_scout.config import settings
 from job_scout.core.countries import COUNTRIES
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.scraper import chrome_http, employmenthero
-from job_scout.scraper.normalization import NormalizedListing, get_pay_period
+from job_scout.scraper import http_client
+from job_scout.scraper.normalization import NormalizedListing, get_pay_period, html_description
 
 SEARCH_TERM = "IT"
 # shortcut: the country name is resolved through Glassdoor's location lookup (a country).
@@ -117,14 +117,14 @@ _DETAILS_ALIAS = """
 def client(country: str = "NZ") -> AsyncSession:
     if not settings.glassdoor_csrf_token:
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "GLASSDOOR_CSRF_TOKEN is not set")
-    return chrome_http.client({"gd-csrf-token": settings.glassdoor_csrf_token})
+    return http_client.client({"gd-csrf-token": settings.glassdoor_csrf_token})
 
 
 async def _graph(
     http: AsyncSession, operation: str, query: str, variables: dict[str, Any], country: str = "NZ"
 ) -> Any:
     body = [{"operationName": operation, "variables": variables, "query": query}]
-    response = await chrome_http.request(
+    response = await http_client.request(
         http, "POST", f"https://{COUNTRIES[country].glassdoor_host}/graph", json=body
     )
     return response.json()[0]
@@ -132,7 +132,7 @@ async def _graph(
 
 async def _search_variables(http: AsyncSession, country: str) -> dict[str, Any]:
     place = COUNTRIES[country].search_place
-    response = await chrome_http.request(
+    response = await http_client.request(
         http,
         "GET",
         f"https://{COUNTRIES[country].glassdoor_host}/autocomplete/location",
@@ -248,4 +248,4 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
 
 
 def build_description(payload: dict[str, Any]) -> str:
-    return employmenthero.build_description(payload)
+    return html_description(str(payload.get("description") or ""))

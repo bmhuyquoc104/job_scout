@@ -9,6 +9,7 @@ import {
 } from "../api/jobFilterFields";
 import { formatRelativeDate } from "../utils/date";
 import { formatAnnualRange } from "../utils/salary";
+import { useCountry } from "../country/CountryContext";
 import { useJobTable } from "./JobTableContext";
 import StatusChip from "./StatusChip";
 
@@ -84,6 +85,21 @@ function column(
 }
 
 /** Field names double as the API's sort keys, so a sort click maps straight to `?sort=`. */
+function SalaryCell({ row }: { row: JobListItem }) {
+  const { currency } = useCountry();
+  const estimate = formatAnnualRange(row.annual_salary_min, row.annual_salary_max, currency);
+  return (
+    <Box>
+      {row.salary_label || "Not listed"}
+      {estimate && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+          ≈ {estimate}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
 export const jobColumns: GridColDef<JobListItem>[] = [
   column("position", {
     flex: 1.6,
@@ -132,27 +148,7 @@ export const jobColumns: GridColDef<JobListItem>[] = [
   column("salary", {
     flex: 1.2,
     minWidth: 140,
-    renderCell: ({ row }) => {
-      const estimate = formatAnnualRange(
-        row.annual_salary_min,
-        row.annual_salary_max,
-        row.salary_label.includes("€") ? "€" : "$",
-      );
-      return (
-        <Box>
-          {row.salary_label || "Not listed"}
-          {estimate && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ display: "block" }}
-            >
-              ≈ {estimate}
-            </Typography>
-          )}
-        </Box>
-      );
-    },
+    renderCell: ({ row }) => <SalaryCell row={row} />,
   }),
   column("visa", {
     width: 120,

@@ -33,7 +33,7 @@ class JobQuery(BaseModel):
     source: JobSource | None = None
     sort: JobSort = "listed"
     order: Literal["asc", "desc"] = "desc"
-    # Case-insensitive "contains" search on each text column.
+    # Case-insensitive: `position` needs every word of it, the others are "contains".
     position: str | None = Field(None, max_length=100)
     company: str | None = Field(None, max_length=100)
     location: str | None = Field(None, max_length=100)

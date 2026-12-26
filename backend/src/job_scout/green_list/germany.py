@@ -8,8 +8,8 @@ one for shortage occupations, IT specialists and new graduates. Each threshold i
 import re
 
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.green_list.parsing import RoleRecord, html_to_text
-from job_scout.scraper import chrome_http
+from job_scout.green_list.parsing import SALARY_THRESHOLD, RoleRecord, html_to_text
+from job_scout.scraper import http_client
 
 URL = (
     "https://www.arbeitsagentur.de/vor-ort/zav/working-and-living-in-germany/"
@@ -27,7 +27,7 @@ def _role(slug: str, title: str, amount: str, year: str, pathway: str) -> RoleRe
         record_id=slug,
         title=title,
         anzsco_code=f"€{amount}",
-        industry=f"Salary threshold {year}",
+        industry=f"{SALARY_THRESHOLD} {year}",
         tier=None,
         pathway=pathway,
         requirements="Minimum gross annual salary",
@@ -60,6 +60,6 @@ def parse_blue_card_page(page: str) -> list[RoleRecord]:
 
 
 async def fetch_thresholds() -> list[RoleRecord]:
-    async with chrome_http.client() as http:
-        response = await chrome_http.request(http, "GET", URL)
+    async with http_client.client() as http:
+        response = await http_client.request(http, "GET", URL)
     return parse_blue_card_page(response.text)

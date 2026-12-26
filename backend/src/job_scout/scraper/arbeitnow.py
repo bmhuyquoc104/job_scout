@@ -13,7 +13,7 @@ from curl_cffi.requests import AsyncSession
 
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.green_list.parsing import html_to_text
-from job_scout.scraper import chrome_http
+from job_scout.scraper import http_client
 from job_scout.scraper.normalization import NormalizedListing
 
 API_URL = "https://www.arbeitnow.com/api/job-board-api"
@@ -94,12 +94,12 @@ def client(country: str = "DE") -> AsyncSession:
         raise AppError(
             ErrorCode.SCRAPE_SOURCE_ERROR, "Arbeitnow only covers Germany and the Netherlands"
         )
-    return chrome_http.client()
+    return http_client.client()
 
 
 async def pages(http: AsyncSession, country: str = "DE") -> AsyncIterator[list[dict[str, Any]]]:
     for number in range(1, MAX_PAGES + 1):
-        body = (await chrome_http.request(http, "GET", API_URL, params={"page": number})).json()
+        body = (await http_client.request(http, "GET", API_URL, params={"page": number})).json()
         data = body.get("data")
         if not isinstance(data, list):
             raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "Unreadable Arbeitnow response")

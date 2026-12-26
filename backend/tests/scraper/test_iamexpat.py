@@ -112,7 +112,7 @@ async def test_pages_read_every_list_page_then_each_new_job(
     async def no_sleep(_: float) -> None:
         return None
 
-    monkeypatch.setattr(iamexpat.chrome_http, "request", fake_request)
+    monkeypatch.setattr(iamexpat.http_client, "request", fake_request)
     monkeypatch.setattr(iamexpat.asyncio, "sleep", no_sleep)
 
     collected = [p["id"] async for page in iamexpat.pages(object(), "NL") for p in page]  # type: ignore[arg-type]
@@ -144,7 +144,7 @@ async def test_a_listed_job_whose_page_has_no_posting_is_skipped(
     async def no_sleep(_: float) -> None:
         return None
 
-    monkeypatch.setattr(iamexpat.chrome_http, "request", fake_request)
+    monkeypatch.setattr(iamexpat.http_client, "request", fake_request)
     monkeypatch.setattr(iamexpat.asyncio, "sleep", no_sleep)
 
     collected = [p["id"] async for page in iamexpat.pages(object(), "NL") for p in page]  # type: ignore[arg-type]

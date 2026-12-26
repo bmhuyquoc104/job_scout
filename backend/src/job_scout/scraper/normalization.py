@@ -1,3 +1,6 @@
+import hashlib
+import html
+import json
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -38,6 +41,16 @@ def build_description(payload: dict[str, Any]) -> str:
     if bullets:
         parts.append("\n".join(f"• {bullet}" for bullet in bullets))
     return "\n\n".join(parts)
+
+
+def html_description(source: str) -> str:
+    """A job ad's HTML as readable text, with its bullets."""
+    text = html.unescape(source)
+    text = re.sub(r"(?i)<li[^>]*>", "• ", text)
+    text = re.sub(r"(?i)<br\s*/?>|</(?:p|li|h\d|div|ul|ol)>", "\n", text)
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    lines = (re.sub(r"[ \t ]+", " ", line).strip() for line in text.splitlines())
+    return "\n".join(line for line in lines if line)
 
 
 _AMOUNT = re.compile(r"[$€]\s*(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", re.IGNORECASE)
@@ -173,3 +186,15 @@ def normalize_listing(payload: dict[str, Any], country: str = "NZ") -> Normalize
         pay_period=get_pay_period(salary_label),
         url=f"https://{COUNTRIES[country].seek_host}/job/{external_id}",
     )
+
+
+Page = list[tuple[str, dict[str, Any]]]  # one page of a scan: (external id, payload)
+
+
+def draft_key(payload: dict[str, Any]) -> str:
+    source_id = payload.get("id")
+    if source_id is not None and str(source_id):
+        return str(source_id)
+    # shortcut: identical ID-less payloads deduplicate; revisit if SEEK often omits IDs.
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+    return f"invalid:{digest[:40]}"

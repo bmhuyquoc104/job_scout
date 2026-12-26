@@ -8,8 +8,8 @@ salary, indexed each January and July. Each amount is stored as a role (its amou
 import re
 
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.green_list.parsing import RoleRecord, html_to_text
-from job_scout.scraper import chrome_http
+from job_scout.green_list.parsing import SALARY_THRESHOLD, RoleRecord, html_to_text
+from job_scout.scraper import http_client
 
 URL = "https://ind.nl/en/required-amounts-income-requirements"
 _YEAR = re.compile(r"required amount \(gross per month\) for (\d{4})")
@@ -65,7 +65,7 @@ def parse_amounts_page(page: str) -> list[RoleRecord]:
                 record_id=slug,
                 title=title,
                 anzsco_code=f"€{amount} a month",
-                industry=f"Salary threshold {year.group(1)}",
+                industry=f"{SALARY_THRESHOLD} {year.group(1)}",
                 tier=None,
                 pathway=pathway,
                 requirements="Minimum gross salary per month, without holiday allowance",
@@ -79,6 +79,6 @@ def parse_amounts_page(page: str) -> list[RoleRecord]:
 
 
 async def fetch_thresholds() -> list[RoleRecord]:
-    async with chrome_http.client() as http:
-        response = await chrome_http.request(http, "GET", URL)
+    async with http_client.client() as http:
+        response = await http_client.request(http, "GET", URL)
     return parse_amounts_page(response.text)

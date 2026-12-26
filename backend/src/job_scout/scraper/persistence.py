@@ -1,5 +1,3 @@
-import hashlib
-import json
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -12,22 +10,13 @@ from job_scout.categories.models import Category
 from job_scout.categories.service import require_enabled_category
 from job_scout.core.errors import ERROR_CATALOG, ErrorCode
 from job_scout.jobs.models import Job, JobEvent, JobEventType
-from job_scout.matching.fit import analyze_job
+from job_scout.scraper.facts import job_facts
 from job_scout.scraper.models import JobDraft
-from job_scout.scraper.normalization import NormalizedListing, classify_seniority, parse_salary
+from job_scout.scraper.normalization import NormalizedListing
 
 # SEEK adds per-request noise (tracking token, A/B tags, "3d ago" text). Left in, it makes every
 # re-seen listing look changed and sends it back through enrichment on every run.
 NOISY_PAYLOAD_KEYS = frozenset({"tracking", "solMetadata", "listingDateDisplay"})
-
-
-def draft_key(payload: dict[str, Any]) -> str:
-    source_id = payload.get("id")
-    if source_id is not None and str(source_id):
-        return str(source_id)
-    # shortcut: identical ID-less payloads deduplicate; revisit if SEEK often omits IDs.
-    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
-    return f"invalid:{digest[:40]}"
 
 
 async def save_drafts(
@@ -58,7 +47,10 @@ async def save_drafts(
                 set_={
                     "raw_payload": statement.excluded.raw_payload,
                     "last_seen_at": func.now(),
-                    "status": case((payload_changed, "pending"), else_=JobDraft.status),
+                    "status": case(
+                        (payload_changed | (JobDraft.status == "delisted"), "pending"),
+                        else_=JobDraft.status,
+                    ),
                     "attempts": case((payload_changed, 0), else_=JobDraft.attempts),
                     "enriched_data": case((payload_changed, None), else_=JobDraft.enriched_data),
                     "immigration_result": case(
@@ -121,14 +113,10 @@ async def save_outcome(
             return
 
         listing = NormalizedListing.model_validate(enriched_data)
-        salary_min, salary_max = parse_salary(listing.salary_label)
         job_values = {
             "category_id": category_id,
             **listing.model_dump(),
-            "annual_salary_min": salary_min,
-            "annual_salary_max": salary_max,
-            "seniority": classify_seniority(listing.position),
-            **analyze_job(listing.position, enriched_data["job_description"]),
+            **job_facts(listing.position, enriched_data["job_description"], listing.salary_label),
             "job_description": enriched_data["job_description"],
             "nzbn": enriched_data["nzbn"],
             "trading_name": enriched_data["trading_name"],
@@ -144,25 +132,13 @@ async def save_outcome(
             )
         )
         statement = insert(Job).values(**job_values)
+        identity = ["category_id", "source", "external_id"]
         update_values = {
-            key: getattr(statement.excluded, key)
-            for key in (
-                *TRACKED_JOB_FIELDS,
-                "url",
-                "annual_salary_min",
-                "annual_salary_max",
-                "seniority",
-                "visa_sponsor",
-                "skills",
-                "required_years",
-                "is_active",
-                "last_seen_at",
-                "updated_at",
-            )
+            key: getattr(statement.excluded, key) for key in job_values if key not in identity
         }
         job_id = await session.scalar(
             statement.on_conflict_do_update(
-                index_elements=["category_id", "source", "external_id"],
+                index_elements=identity,
                 set_=update_values,
             ).returning(Job.id)
         )

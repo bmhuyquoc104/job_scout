@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class GreenListRoleItem(BaseModel):
@@ -21,10 +21,24 @@ class GreenListRoleItem(BaseModel):
     tier_changed_at: datetime | None = None
 
 
+class ListLabels(BaseModel):
+    """How to read a country's list."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    intro: str
+    code_label: str
+    pathway_label: str
+    requirements_label: str
+    tiered: bool
+    default_filter: str
+
+
 class GreenListResponse(BaseModel):
     country: str
     list_name: str
     source_name: str
+    labels: ListLabels
     # Roles per official list (Australia); empty for NZ, which has tiers.
     list_counts: dict[str, int]
     synced_at: datetime | None

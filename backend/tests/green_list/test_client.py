@@ -3,8 +3,9 @@ import json
 import httpx
 import pytest
 
-from job_scout.core.errors import AppError, ErrorCode
+from job_scout.core.errors import AppError, ErrorCode, SourceRequestError
 from job_scout.green_list import client
+from job_scout.scraper import http_client
 from tests.green_list.conftest import inz_record
 
 
@@ -82,7 +83,7 @@ async def test_transient_server_errors_are_retried_then_given_up(
     async def no_wait(delay: float) -> None:
         sleeps.append(delay)
 
-    monkeypatch.setattr(client.asyncio, "sleep", no_wait)
+    monkeypatch.setattr(http_client.asyncio, "sleep", no_wait)
     attempts = 0
 
     async def flaky(_: httpx.Request) -> httpx.Response:
@@ -102,4 +103,4 @@ async def test_transient_server_errors_are_retried_then_given_up(
 
     with pytest.raises(AppError) as error:
         await fetch(down)
-    assert isinstance(error.value.__cause__, httpx.HTTPStatusError)
+    assert isinstance(error.value, SourceRequestError) and error.value.status == 500

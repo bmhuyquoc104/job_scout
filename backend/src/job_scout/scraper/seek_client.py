@@ -1,4 +1,5 @@
-import asyncio
+import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -8,12 +9,15 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, m
 from job_scout.categories.models import Category
 from job_scout.core.countries import COUNTRIES
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.scraper import chrome_http
-from job_scout.scraper.employmenthero import build_description
+from job_scout.scraper import http_client
+from job_scout.scraper.normalization import Page, draft_key, html_description, normalize_text
 
 DETAIL_QUERY = "query($id: ID!){ jobDetails(id:$id){ job{ content(platform: WEB) } } }"
 DETAIL_HEADERS = {"seek-request-brand": "seek", "x-seek-site": "chalice"}
-MAX_ATTEMPTS = 3
+
+
+logger = logging.getLogger(__name__)
+MAX_SEEK_PAGES = 1000  # shortcut: cap is 1,000 pages; raise if SEEK categories exceed it.
 
 
 class SearchPage(BaseModel):
@@ -41,30 +45,20 @@ async def fetch_search_page(
     client: httpx.AsyncClient, category: Category, page: int
 ) -> dict[str, Any]:
     site = COUNTRIES[category.country]
-    for attempt in range(MAX_ATTEMPTS):
-        try:
-            response = await client.get(
-                f"https://{site.seek_host}/api/jobsearch/v5/search",
-                params={
-                    "siteKey": site.seek_site_key,
-                    "sourcesystem": "houston",
-                    "page": str(page),
-                    "pageSize": "22",
-                    "classification": category.seek_classification_id,
-                    "locale": site.seek_locale,
-                },
-                follow_redirects=True,
-            )
-            response.raise_for_status()
-            break
-        except (httpx.TransportError, httpx.HTTPStatusError) as exc:
-            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
-            transient = status == 0 or status == 429 or status >= 500
-            if not transient or attempt == MAX_ATTEMPTS - 1:
-                raise AppError(
-                    ErrorCode.SCRAPE_SOURCE_ERROR, f"SEEK request failed: {exc!r}"
-                ) from exc
-            await asyncio.sleep(2 * 2**attempt)
+    response = await http_client.request(
+        client,
+        "GET",
+        f"https://{site.seek_host}/api/jobsearch/v5/search",
+        params={
+            "siteKey": site.seek_site_key,
+            "sourcesystem": "houston",
+            "page": str(page),
+            "pageSize": "22",
+            "classification": category.seek_classification_id,
+            "locale": site.seek_locale,
+        },
+        follow_redirects=True,
+    )
     payload = response.json()
     if not isinstance(payload, dict):
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "SEEK search response is not an object")
@@ -75,7 +69,7 @@ async def fetch_description(
     http: AsyncSession, external_id: str, country: str = "NZ"
 ) -> str | None:
     """Plain-text description, or None when SEEK has no content for the job (taken down)."""
-    response = await chrome_http.request(
+    response = await http_client.request(
         http,
         "POST",
         f"https://{COUNTRIES[country].seek_host}/graphql",
@@ -84,4 +78,28 @@ async def fetch_description(
     )
     payload: Any = response.json()
     job = ((payload.get("data") or {}).get("jobDetails") or {}).get("job") or {}
-    return build_description({"description": job.get("content")}) or None
+    return html_description(str(job.get("content") or "")) or None
+
+
+async def listing(category: Category) -> AsyncIterator[Page]:
+    """The category's search, a page at a time. No results at all is a complete (empty) scan."""
+    seen: set[str] = set()
+    async with httpx.AsyncClient(timeout=30) as http:
+        for number in range(1, MAX_SEEK_PAGES + 1):
+            page = parse_search_page(await fetch_search_page(http, category, number))
+            if page.total_count == 0:
+                return
+            rows: Page = []
+            for payload in page.data:
+                key = draft_key(payload)
+                if key not in seen:
+                    seen.add(key)
+                    rows.append((key, payload))
+                    title = normalize_text(str(payload.get("title") or key))
+                    logger.info("Discovered listing %d (%s): %s", len(seen), key, title)
+            if not rows:
+                raise AppError(
+                    ErrorCode.SCRAPE_SOURCE_ERROR, f"Page {number} repeated known listings"
+                )
+            yield rows
+    raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Exceeded {MAX_SEEK_PAGES} SEEK pages")

@@ -9,6 +9,11 @@ export interface CountryState {
   /** The country the whole app is showing. */
   country: string;
   countryName: string;
+  /** Symbol of the chosen country's salaries. */
+  currency: string;
+  /** Only accredited employers' jobs are listed, as judged by `immigrationBody`. */
+  employerCheck: boolean;
+  immigrationBody: string;
   /** Only the categories of the chosen country. */
   countryCategories: CategoryItem[];
   /** True until the category list has loaded. */

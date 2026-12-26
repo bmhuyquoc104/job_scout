@@ -18,6 +18,8 @@ import {
   type FilterField,
 } from "../api/jobFilterFields";
 import type { SalaryFilter, VisaFilter } from "../api/jobParams";
+import { SENIORITY_LABELS, SENIORITY_ORDER } from "../api/labels";
+import { useCountry } from "../country/CountryContext";
 import DebouncedField from "./DebouncedField";
 import { useJobTable } from "./JobTableContext";
 
@@ -40,10 +42,11 @@ const SALARY_OPTIONS: { value: SalaryFilter; label: string }[] = [
 /** The filter controls for one column, shown inside that column's menu. */
 export default function ColumnFilterForm({ field }: { field: FilterField }) {
   const { params, facets, update } = useJobTable();
+  const { currency } = useCountry();
   const [resetCount, setResetCount] = useState(0); // remounts the text boxes after "Clear filter"
   const active = isFilterActive(params, field);
 
-  function toggle(key: "arrangement" | "work_type", option: string) {
+  function toggle(key: "arrangement" | "work_type" | "seniority", option: string) {
     const current = params[key];
     update({
       [key]: current.includes(option)
@@ -52,14 +55,17 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
     });
   }
 
-  function checklist(key: "arrangement" | "work_type", known: string[] = []) {
-    const options = [...new Set([...known, ...params[key]])].sort();
+  function checklist(
+    key: "arrangement" | "work_type" | "seniority",
+    options: string[],
+    labels: Partial<Record<string, string>> = {},
+  ) {
     return (
       <FormGroup>
         {options.map((option) => (
           <FormControlLabel
             key={option}
-            label={option}
+            label={labels[option] ?? option}
             control={
               <Checkbox
                 size="small"
@@ -73,6 +79,11 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
     );
   }
 
+  // The category's values, plus any already chosen that it no longer has.
+  function known(key: "arrangement" | "work_type", values: string[] = []) {
+    return [...new Set([...values, ...params[key]])].sort();
+  }
+
   let control;
   switch (field) {
     case "position":
@@ -82,7 +93,7 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
         <DebouncedField
           key={resetCount}
           autoFocus
-          label={`${FIELD_LABELS[field]} contains`}
+          label={`${FIELD_LABELS[field]} ${field === "position" ? "has words" : "contains"}`}
           value={params[field]}
           onCommit={(value) => update({ [field]: value })}
         />
@@ -148,10 +159,13 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
       );
       break;
     case "arrangement":
-      control = checklist("arrangement", facets?.arrangements);
+      control = checklist("arrangement", known("arrangement", facets?.arrangements));
       break;
     case "work_type":
-      control = checklist("work_type", facets?.work_types);
+      control = checklist("work_type", known("work_type", facets?.work_types));
+      break;
+    case "seniority":
+      control = checklist("seniority", [...SENIORITY_ORDER], SENIORITY_LABELS);
       break;
     case "salary":
       control = (
@@ -175,7 +189,7 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
             <DebouncedField
               key={resetCount}
               type="number"
-              label="Min salary (NZD/yr)"
+              label={`Min salary (${currency}/yr)`}
               value={params.min_salary}
               onCommit={(value) => update({ min_salary: value })}
             />
@@ -205,6 +219,8 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
         </Box>
       );
       break;
+    default:
+      control = field satisfies never; // a new field needs a control
   }
 
   return (

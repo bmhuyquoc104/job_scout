@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from job_scout.categories.models import Category
 from job_scout.database import get_session
@@ -14,10 +14,9 @@ from job_scout.main import app
 
 @pytest.fixture
 async def api_context(
-    async_test_database_url: str,
+    db_engine: AsyncEngine,
 ) -> AsyncIterator[tuple[AsyncClient, Category, list[Job]]]:
-    engine = create_async_engine(async_test_database_url)
-    async with engine.connect() as connection:
+    async with db_engine.connect() as connection:
         outer = await connection.begin()
         # A commit inside the app only releases a savepoint, so the rollback below undoes it all.
         session = AsyncSession(
@@ -117,4 +116,3 @@ async def api_context(
             app.dependency_overrides.clear()
             await session.close()
             await outer.rollback()
-    await engine.dispose()

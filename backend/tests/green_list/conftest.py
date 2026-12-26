@@ -4,11 +4,9 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_scout.database import get_session
-from job_scout.green_list.models import GreenListRole
 from job_scout.main import app
 
 TIER_1 = "Tier 1 role eligible for straight to residence"
@@ -55,20 +53,8 @@ def inz_record(
 
 
 @pytest.fixture
-async def green_db(async_test_database_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(async_test_database_url)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    async def clear() -> None:
-        async with factory() as session, session.begin():
-            await session.execute(delete(GreenListRole))  # events follow their role
-
-    await clear()
-    try:
-        yield factory
-    finally:
-        await clear()
-        await engine.dispose()
+def green_db(db_factory: async_sessionmaker[AsyncSession]) -> async_sessionmaker[AsyncSession]:
+    return db_factory
 
 
 @pytest.fixture

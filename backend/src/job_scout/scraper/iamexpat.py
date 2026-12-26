@@ -15,14 +15,15 @@ from typing import Any
 
 from curl_cffi.requests import AsyncSession
 
-from job_scout.core.errors import AppError, ErrorCode
+from job_scout.core.errors import AppError, ErrorCode, SourceRequestError
 from job_scout.green_list.parsing import html_to_text
-from job_scout.scraper import chrome_http
+from job_scout.scraper import http_client
 from job_scout.scraper.normalization import NormalizedListing
 
 logger = logging.getLogger(__name__)
 BASE = "https://www.iamexpat.nl"
 SECTION = "/career/jobs-netherlands/it-technology-positions"
+COUNTRIES_COVERED = ("NL",)
 MAX_PAGES = 20  # about 20 jobs a page; the section has under 30 jobs today
 DETAIL_DELAY = 0.5  # seconds between job pages
 _LINK = re.compile(re.escape(SECTION) + r'/[^"/]+/[A-Za-z0-9]+(?=")')
@@ -69,7 +70,7 @@ def parse_job_page(page: str, href: str) -> dict[str, Any]:
 def client(country: str = "NL") -> AsyncSession:
     if country != "NL":
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "IamExpat only covers the Netherlands")
-    return chrome_http.client()
+    return http_client.client()
 
 
 async def pages(http: AsyncSession, country: str = "NL") -> AsyncIterator[list[dict[str, Any]]]:
@@ -78,7 +79,7 @@ async def pages(http: AsyncSession, country: str = "NL") -> AsyncIterator[list[d
         url = f"{BASE}{SECTION}" + (f"?page={number}" if number > 1 else "")
         hrefs = [
             h
-            for h in parse_list_page((await chrome_http.request(http, "GET", url)).text)
+            for h in parse_list_page((await http_client.request(http, "GET", url)).text)
             if h not in seen
         ]
         if not hrefs:
@@ -86,14 +87,18 @@ async def pages(http: AsyncSession, country: str = "NL") -> AsyncIterator[list[d
         seen.update(hrefs)
         jobs = []
         for href in hrefs:
-            detail = await chrome_http.request(http, "GET", f"{BASE}{href}")
             try:
+                detail = await http_client.request(http, "GET", f"{BASE}{href}")
                 jobs.append(parse_job_page(detail.text, href))
             except AppError as exc:
+                if isinstance(exc, SourceRequestError) and exc.status != 404:
+                    raise  # blocked or down, not one dead link
                 # The list can still link a job that was just taken down; one dead page must
                 # not stop the whole scrape.
                 logger.warning("Skipping IamExpat job: %s", exc)
             await asyncio.sleep(DETAIL_DELAY)
+        if number == 1 and not jobs:  # a broken parser, not dead links: reconciling would close all
+            raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "No job on the first page was readable")
         yield jobs
     raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Exceeded {MAX_PAGES} IamExpat pages")
 

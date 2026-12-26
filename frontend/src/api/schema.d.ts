@@ -339,7 +339,10 @@ export interface components {
     schemas: {
         /** Body_read_cv_api_cv_post */
         Body_read_cv_api_cv_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** CategoryItem */
@@ -359,6 +362,12 @@ export interface components {
             country: string;
             /** Country Name */
             country_name: string;
+            /** Currency */
+            currency: string;
+            /** Immigration Body */
+            immigration_body: string;
+            /** Employer Check */
+            employer_check: boolean;
             /** Active Job Count */
             active_job_count: number;
         };
@@ -497,6 +506,7 @@ export interface components {
             list_name: string;
             /** Source Name */
             source_name: string;
+            labels: components["schemas"]["ListLabels"];
             /** List Counts */
             list_counts: {
                 [key: string]: number;
@@ -688,6 +698,24 @@ export interface components {
             missing_skills: string[];
             /** Matched Skills */
             matched_skills: string[];
+        };
+        /**
+         * ListLabels
+         * @description How to read a country's list.
+         */
+        ListLabels: {
+            /** Intro */
+            intro: string;
+            /** Code Label */
+            code_label: string;
+            /** Pathway Label */
+            pathway_label: string;
+            /** Requirements Label */
+            requirements_label: string;
+            /** Tiered */
+            tiered: boolean;
+            /** Default Filter */
+            default_filter: string;
         };
         /**
          * LocationBreakdown

@@ -17,10 +17,11 @@ from curl_cffi.requests import AsyncSession
 
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.green_list.parsing import html_to_text
-from job_scout.scraper import chrome_http
+from job_scout.scraper import http_client
 from job_scout.scraper.normalization import NormalizedListing, get_pay_period
 
 logger = logging.getLogger(__name__)
+COUNTRIES_COVERED = ("CA",)
 BASE = "https://www.jobbank.gc.ca"
 # NOC 2021 IT occupations: data scientists, cybersecurity, systems analysts and developers, web
 # designers and developers, network, user-support and testing technicians.
@@ -73,7 +74,8 @@ def parse_description(page: str) -> str:
 def client(country: str = "CA") -> AsyncSession:
     if country != "CA":
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "Job Bank only covers Canada")
-    return chrome_http.client(timeout=60)  # its detail pages are slow
+    # Detail pages are slow. HTTP/1.1: over HTTP/2 the server resets streams (FLOW_CONTROL_ERROR).
+    return http_client.client(timeout=60, http_version="v1")
 
 
 async def _add_description(
@@ -81,7 +83,7 @@ async def _add_description(
 ) -> None:
     async with limit:
         try:
-            detail = await chrome_http.request(http, "GET", job["url"])
+            detail = await http_client.request(http, "GET", job["url"])
             job["description"] = parse_description(detail.text)
         except AppError as exc:  # a missing description never fails a job
             logger.warning("Job Bank %s: no description: %s", job["id"], exc)
@@ -97,7 +99,7 @@ async def pages(
     known = known or {}
     limit = asyncio.Semaphore(DETAIL_CONCURRENCY)
     for number in range(1, MAX_PAGES + 1):
-        response = await chrome_http.request(http, "GET", f"{SEARCH_URL}&page={number}")
+        response = await http_client.request(http, "GET", f"{SEARCH_URL}&page={number}")
         jobs = parse_search_page(response.text)
         if not jobs:
             return

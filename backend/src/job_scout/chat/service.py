@@ -2,7 +2,8 @@
 
 import re
 import time
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
 from difflib import get_close_matches
 from urllib.parse import urlencode
 from uuid import UUID
@@ -33,6 +34,7 @@ from job_scout.green_list import service as green_list
 from job_scout.green_list.schemas import CountryRoutes
 from job_scout.jobs import compare, locations, service, trends
 from job_scout.jobs.schemas import JobListItem, JobQuery
+from job_scout.jobs.titles import LEVEL_WORDS, core_words
 
 EXAMPLES = (
     "- senior python jobs in Ireland with visa sponsorship above 80k\n"
@@ -70,11 +72,20 @@ FORGOT = (
     "I don't remember earlier messages, so each question needs its own details. For example: "
     "'visa sponsorship jobs in Australia'."
 )
-NO_PLACE = "I couldn't find any open jobs in"
-NO_MATCH = "No open jobs match"
-UNSUPPORTED = "I couldn't find any open jobs for"
 MAX_ROLES = 5
 LABELS = {"seniority": "Level", "arrangement": "Arrangement", "work_type": "Work type"}
+
+
+@dataclass(frozen=True)
+class Answer:
+    """One reply and how it went, so nothing has to read the wording to find out."""
+
+    text: str
+    understood: list[str] = field(default_factory=list)
+    jobs: list[JobListItem] = field(default_factory=list)
+    more_url: str | None = None
+    missed: bool = False  # the keyword rules got no real answer; a model may read it better
+    help: bool = False  # nothing was asked that could be answered
 
 
 def _understood(plan: Plan) -> list[str]:
@@ -107,10 +118,23 @@ def _jobs(count: int) -> str:
     return f"{count:,} open job{'s' * (count != 1)}"
 
 
+def _since(plan: Plan) -> date | None:
+    """The first day of the question's date window, if it has one."""
+    if not plan.days_given:
+        return None
+    return (datetime.now(UTC) - timedelta(days=plan.days)).date()
+
+
+def _narrowing(plan: Plan) -> dict:
+    """The question's filters, including its date window, as JobQuery fields."""
+    since = _since(plan)
+    return {**plan.filters, "listed_from": since} if since else dict(plan.filters)
+
+
 async def _across(session: AsyncSession, plan: Plan) -> str:
     """Two or more named countries: their job counts side by side, with the question's filters."""
     names = [COUNTRIES[code].name for code in plan.countries]
-    if not plan.title and not plan.filters:
+    if not plan.title and not plan.filters and not plan.days_given:
         stats = {s.country: s for s in await compare.visa_by_country(session)}
         lines = [
             f"- {stats[code].country_name}: {_jobs(stats[code].open_jobs)}, "
@@ -118,42 +142,34 @@ async def _across(session: AsyncSession, plan: Plan) -> str:
             for code in plan.countries
         ]
     else:
-        category_ids: dict[str, UUID] = {}
-        for category in await categories.list_categories(session):
-            category_ids.setdefault(category.country, category.id)
-        lines = []
-        for code in plan.countries:
-            total = 0
-            if code in category_ids:
-                query = JobQuery(
-                    limit=1, status="open", position=plan.title or None, **plan.filters
-                )
-                total = (await service.list_category_jobs(session, category_ids[code], query)).total
-            lines.append(f"- {COUNTRIES[code].name}: {_jobs(total)}")
+        compared = await compare.compare_job(session, plan.title, _narrowing(plan))
+        counts = {row.country: row.open_jobs for row in compared.countries}
+        lines = [f"- {COUNTRIES[code].name}: {_jobs(counts[code])}" for code in plan.countries]
     hint = f"To compare immigration routes, ask 'is {names[0]} or {names[1]} easier to migrate to'."
     return f"{' vs '.join(names)}:\n" + "\n".join(lines) + f"\n{hint}"
 
 
-async def _by_country(session: AsyncSession, plan: Plan) -> tuple[str, list[JobListItem]]:
+async def _by_country(session: AsyncSession, plan: Plan) -> Answer:
     if not plan.title:
         if plan.filters.get("visa"):
             stats = sorted(await compare.visa_by_country(session), key=lambda s: -s.visa_sponsor)
             lines = [f"- {s.country_name}: {s.visa_sponsor} of {s.open_jobs} jobs" for s in stats]
-            return "Open jobs that offer visa sponsorship, by country:\n" + "\n".join(lines), []
-        return NEEDS_TITLE, []
-    rows = (await compare.compare_job(session, plan.title)).countries
+            return Answer("Open jobs that offer visa sponsorship, by country:\n" + "\n".join(lines))
+        return Answer(NEEDS_TITLE, missed=True)
+    narrowing = {k: v for k, v in _narrowing(plan).items() if k != "visa"}
+    rows = (await compare.compare_job(session, plan.title, narrowing)).countries
     if len(plan.countries) >= 2:
         rows = [row for row in rows if row.country in plan.countries]
     by_visa = bool(plan.filters.get("visa"))
     rows = sorted(rows, key=lambda c: (-c.visa_sponsor, -c.open_jobs) if by_visa else -c.open_jobs)
     if not any(row.open_jobs for row in rows):
-        return f"No open jobs match '{plan.title}' in any country.", []
+        return Answer(f"No open jobs match '{plan.title}' in any country.", missed=True)
     lines = [
         f"- {c.country_name}: {c.open_jobs} open, {c.visa_sponsor} offer visa sponsorship"
         for c in rows
         if c.open_jobs
     ]
-    return f"Open '{plan.title}' jobs by country:\n" + "\n".join(lines), []
+    return Answer(f"Open '{plan.title}' jobs by country:\n" + "\n".join(lines))
 
 
 def _short(text: str) -> str:
@@ -166,7 +182,7 @@ def _match_line(c: CountryRoutes) -> str:
     return f"- {c.country_name}: {matches} on the {c.list_name}"
 
 
-async def _between(session: AsyncSession, plan: Plan) -> str:
+async def _between(session: AsyncSession, plan: Plan) -> Answer:
     names = " vs ".join(COUNTRIES[code].name for code in plan.countries)
     if plan.title:
         routes = [
@@ -176,16 +192,18 @@ async def _between(session: AsyncSession, plan: Plan) -> str:
         ]
         routes.sort(key=lambda c: (-len(c.roles), c.country_name))
         lines = "\n".join(_match_line(c) for c in routes)
-        return (
+        return Answer(
             f"{names} for '{plan.title}':\n{lines}\n"
-            f"Counts show list matches, not how easy a route is. {LEGAL}"
+            f"Counts show list matches, not how easy a route is. {LEGAL}",
+            # A role on no list is usually a misread, not a real role.
+            missed=not any(c.roles for c in routes),
         )
     blocks = [
         f"{COUNTRIES[code].name} ({COUNTRIES[code].occupation_list_name}):\n"
         + "\n".join(f"- {route}" for route in COUNTRIES[code].general_routes)
         for code in plan.countries
     ]
-    return (
+    return Answer(
         "I can't say which is easier: it depends on your job, salary and qualifications. "
         "Here are the main routes:\n\n"
         + "\n\n".join(blocks)
@@ -194,20 +212,21 @@ async def _between(session: AsyncSession, plan: Plan) -> str:
     )
 
 
-async def _immigration(session: AsyncSession, plan: Plan) -> str:
+async def _immigration(session: AsyncSession, plan: Plan) -> Answer:
     if len(plan.countries) >= 2:
         return await _between(session, plan)
     if plan.country is None:  # "which country ...": rank every country for the role
         if not plan.title:
-            return NEEDS_ROLE
+            return Answer(NEEDS_ROLE, missed=True)
         routes = (await green_list.get_routes(session, plan.title)).countries
         routes.sort(key=lambda c: (-len(c.roles), c.country_name))
         lines = [_match_line(c) for c in routes]
-        return (
+        return Answer(
             f"Immigration routes for '{plan.title}':\n"
             + "\n".join(lines)
             + "\nCounts show list matches, not how easy a route is. This is a summary, not legal "
-            "advice. Ask about one country for its routes."
+            "advice. Ask about one country for its routes.",
+            missed=not any(c.roles for c in routes),
         )
     country = COUNTRIES[plan.country]
     general = [f"- {route}" for route in country.general_routes]
@@ -215,7 +234,7 @@ async def _immigration(session: AsyncSession, plan: Plan) -> str:
         f"This is a summary, not legal advice; check {country.immigration_body} for current rules."
     )
     if not plan.title:
-        return (
+        return Answer(
             f"{country.name}: the main routes are\n"
             + "\n".join(general)
             + f"\nPriority list: {country.occupation_list_name}. To check a job, ask for example "
@@ -228,7 +247,7 @@ async def _immigration(session: AsyncSession, plan: Plan) -> str:
     )
     if not match.roles:
         head = f"{country.name}: '{plan.title}' isn't on the {country.occupation_list_name}."
-        return head + "\nOther routes:\n" + "\n".join(general) + f"\n{advice}"
+        return Answer(head + "\nOther routes:\n" + "\n".join(general) + f"\n{advice}", missed=True)
     shown = match.roles[:MAX_ROLES]
     roles = [f"- {role.title} ({role.code})" for role in shown]
     # Roles on one list usually share the same pathway text, so each distinct one is said once.
@@ -237,7 +256,7 @@ async def _immigration(session: AsyncSession, plan: Plan) -> str:
         f"{country.name}: '{plan.title}' matches {len(match.roles)} "
         f"on the {country.occupation_list_name}:"
     )
-    return (
+    return Answer(
         head
         + "\n"
         + "\n".join(roles)
@@ -249,13 +268,14 @@ async def _immigration(session: AsyncSession, plan: Plan) -> str:
 
 
 def _jobs_page(category_id: UUID, query: JobQuery) -> str:
-    """The jobs page with this search prefilled. The page has no level filter, so it is left out."""
+    """The jobs page with this search prefilled."""
     fields = query.model_dump(
         include={
             "position",
             "location",
             "arrangement",
             "work_type",
+            "seniority",
             "visa",
             "min_salary",
             "listed_from",
@@ -277,7 +297,9 @@ def _condition(plan: Plan, key: str) -> str:
     return f"{LABELS[key]}: {', '.join(value)}"
 
 
-async def _explain_no_match(session, plan: Plan, category_id: UUID, name: str, query) -> str:
+async def _explain_no_match(
+    session, plan: Plan, category_id: UUID, name: str, query
+) -> tuple[str, bool]:
     """Say which condition removed every job, by counting the jobs left when each is dropped."""
     conditions = [*plan.filters, *(["window"] if plan.days_given else [])]
     freed = []
@@ -291,25 +313,24 @@ async def _explain_no_match(session, plan: Plan, category_id: UUID, name: str, q
             freed.append(f"- Without {_condition(plan, key)}: {_jobs(total)}")
     what = f"'{plan.title}'" if plan.title else "that"
     if not freed:
-        return f"{name}: {NO_MATCH} {what}."
+        return f"{name}: No open jobs match {what}.", False
     return (
         f"{name}: no open jobs match all of {what}. Dropping one condition would find:\n"
         + "\n".join(freed)
-    )
+    ), True
 
 
 async def _search(
     session: AsyncSession, plan: Plan, category_id: UUID, name: str, vague: bool
-) -> tuple[str | None, list[JobListItem], str | None]:
-    """Reply, jobs and a link to all of them; a None reply means a likely non-search question."""
+) -> Answer | None:
+    """The jobs found; None means a likely non-search question."""
 
     def query(title: str, location: str = "", skip: str | None = None) -> JobQuery:
-        windowed = plan.days_given and skip != "window"
-        since = (datetime.now(UTC) - timedelta(days=plan.days)).date() if windowed else None
+        since = _since(plan) if skip != "window" else None
         return JobQuery(
             limit=5,
             status="open",
-            position=title[:100] or None,
+            position=" ".join(core_words(title))[:100] or None,
             location=location or None,
             listed_from=since,
             **{k: v for k, v in plan.filters.items() if k != skip},
@@ -323,33 +344,31 @@ async def _search(
         result = await service.list_category_jobs(session, category_id, used)
         if not result.total:
             reply = (
-                f"{NO_PLACE} '{plan.location}'. I only cover jobs in {_covered()}. "
+                f"I couldn't find any open jobs in '{plan.location}'. "
+                f"I only cover jobs in {_covered()}. "
                 "If it is a city, check the spelling."
             )
-            return reply, [], None
-    words = plan.title.split()
-    if not result.total and len(words) > 1:
-        # The title is matched as one phrase; fall back to its longest word.
-        used = query(max(words, key=len))
-        result = await service.list_category_jobs(session, category_id, used)
+            return Answer(reply)
     window = (
         f" listed in the last {plan.days} day{'s' * (plan.days != 1)}" if plan.days_given else ""
     )
     if not result.total:
         if vague:
-            return None, [], None
-        return await _explain_no_match(session, plan, category_id, name, query), [], None
+            return None
+        # Only the bare "nothing matches" is a miss; naming the filter to drop is an answer.
+        text, freed = await _explain_no_match(session, plan, category_id, name, query)
+        return Answer(text, missed=not freed)
     more = _jobs_page(category_id, used) if result.total > len(result.items) else None
-    return (
+    return Answer(
         f"{name}: Found {result.total} open jobs{window}. The newest {len(result.items)}:",
-        result.items,
-        more,
+        jobs=result.items,
+        more_url=more,
     )
 
 
 async def _respond(
     session: AsyncSession, plan: Plan, message: str, default_country: str | None
-) -> ChatResponse:
+) -> Answer:
     named = plan.country is not None
     vague = bool(plan.title) and not plan.filters and not named
     vague = vague and bool(QUESTION.search(message.strip().lower()) or len(plan.title.split()) >= 4)
@@ -360,33 +379,29 @@ async def _respond(
         plan.country = plan.country or default_country
     understood = _understood(plan)
     if plan.intent == "help":
-        return ChatResponse(reply=HELP, understood=[], jobs=[])
+        return Answer(HELP, help=True)
     if plan.intent == "immigration" and plan.location and not plan.countries:
         reply = f"I don't have immigration information for '{plan.location}'. I cover {_covered()}."
-        return ChatResponse(reply=reply, understood=[], jobs=[])
+        return Answer(reply)
     if plan.intent == "immigration":
         if plan.country is None and not plan.across:
-            return ChatResponse(reply=NEEDS_COUNTRY, understood=understood, jobs=[])
-        reply = await _immigration(session, plan)
-        return ChatResponse(reply=reply, understood=understood, jobs=[])
+            return Answer(NEEDS_COUNTRY, understood, missed=True)
+        return replace(await _immigration(session, plan), understood=understood)
     if (
         plan.intent == "compare"
         and len(plan.countries) >= 2
         and not (plan.title and not plan.filters)
     ):
-        return ChatResponse(reply=await _across(session, plan), understood=understood, jobs=[])
+        return Answer(await _across(session, plan), understood)
     if plan.intent in ("compare", "visa"):
-        reply, jobs = await _by_country(session, plan)
-        return ChatResponse(reply=reply, understood=understood, jobs=jobs)
+        return replace(await _by_country(session, plan), understood=understood)
 
     category = next(
         (c for c in await categories.list_categories(session) if c.country == plan.country), None
     )
     if category is None:
-        return ChatResponse(reply=NEEDS_COUNTRY, understood=understood, jobs=[])
+        return Answer(NEEDS_COUNTRY, understood, missed=True)
     name = COUNTRIES[plan.country].name
-    jobs: list[JobListItem] = []
-    more: str | None = None
     if plan.intent == "trend":
         days = max(plan.days, 7)  # a trend needs at least a week of history
         points = (await trends.get_trends(session, category.id, days)).points
@@ -402,14 +417,15 @@ async def _respond(
         lines = [f"- {r.region}: {r.count}" for r in regions]
         reply = f"Where the open jobs in {name} are:\n" + "\n".join(lines)
     else:
-        reply, jobs, more = await _search(session, plan, category.id, name, vague)
-        if reply is None:
-            reply = (
-                f"{UNSUPPORTED} '{plan.title}', and I'm not sure I understood the question. "
-                f"I cover jobs in {_covered()}. You could try:\n{EXAMPLES}"
+        found = await _search(session, plan, category.id, name, vague)
+        if found is None:
+            return Answer(
+                f"I couldn't find any open jobs for '{plan.title}', and I'm not sure I understood "
+                f"the question. I cover jobs in {_covered()}. You could try:\n{EXAMPLES}",
+                missed=True,
             )
-            return ChatResponse(reply=reply, understood=[], jobs=[])
-    return ChatResponse(reply=reply, understood=understood, jobs=jobs, more_url=more)
+        return replace(found, understood=understood)
+    return Answer(reply, understood)
 
 
 # Without a signal there is nothing to interpret, and a model call would only cost a request.
@@ -441,7 +457,8 @@ async def _fix_title(session: AsyncSession, title: str) -> str:
     known = await _known_title_words(session)
     words = []
     for word in title.split():
-        close = [] if len(word) < 5 or word in known else get_close_matches(word, known, 1, 0.8)
+        keep = len(word) < 5 or word in known or word in LEVEL_WORDS | {"trainee"}
+        close = [] if keep else get_close_matches(word, known, 1, 0.8)
         words.append(close[0] if close else word)
     return " ".join(words)
 
@@ -457,24 +474,6 @@ async def _has_signal(session: AsyncSession, plan: Plan, message: str) -> bool:
         return True
     words = set(re.findall(r"[a-z0-9+#.]+", message.lower())) - STOPWORDS  # "the" is in titles too
     return bool(words & await _known_title_words(session))
-
-
-def _unclear(plan: Plan, reply: ChatResponse, message: str) -> bool:
-    """The keyword rules did not get a real answer, so a model may read the question better."""
-    text = reply.reply
-    if plan.intent == "help":
-        return not GREETING.search(message.lower())
-    if text.startswith((NEEDS_COUNTRY, NEEDS_TITLE, NEEDS_ROLE, UNSUPPORTED)) or NO_MATCH in text:
-        return True
-    # An immigration role that is on no country's list is usually a misread, not a real role.
-    return (
-        plan.intent == "immigration"
-        and bool(plan.title)
-        and (
-            "isn't on the" in text
-            or (": none on the" in text and not re.search(r": \d+ match", text))
-        )
-    )
 
 
 model_limiter = RateLimiter()  # one model call per `llm_min_interval`, for the whole app
@@ -522,17 +521,22 @@ def _read_with_context(earlier: list[str], message: str) -> tuple[Plan, bool]:
     return plan or understand(message), used
 
 
+def _keep_country(plan: Plan, earlier: list[str]) -> None:
+    """The country last talked about beats the sidebar's: "i ask for remote jobs" stays put."""
+    if plan.countries or plan.across:
+        return
+    for said in reversed(earlier):
+        if named := understand(said).countries:
+            plan.country, plan.countries = named[0], named[:1]
+            return
+
+
 async def answer(
     session: AsyncSession, request: ChatRequest, llm: httpx.AsyncClient | None = None
 ) -> ChatResponse:
     plan, used_context = _read_with_context(request.earlier, request.message)
     plan.title = await _fix_title(session, plan.title)
-    if not plan.countries and not plan.across:
-        # The country last talked about beats the sidebar's: "i ask for remote jobs" stays put.
-        for said in reversed(request.earlier):
-            if named := understand(said).countries:
-                plan.country, plan.countries = named[0], named[:1]
-                break
+    _keep_country(plan, request.earlier)
     if plan.intent == "help" and GREETING.search(request.message.lower()):
         return ChatResponse(reply=HELP, understood=[], jobs=[])
     if (
@@ -547,14 +551,24 @@ async def answer(
     if (
         llm
         and settings.llm_model
-        and _unclear(plan, reply, request.message)
+        and (reply.missed or (reply.help and not GREETING.search(request.message.lower())))
         and model_limiter.allow(interval=settings.llm_min_interval)
     ):
         rescued = await ask_model(llm, request.message)
         if rescued is not None and rescued.intent == "help":
-            reply = ChatResponse(reply=OFF_TOPIC, understood=[], jobs=[])
+            reply = Answer(OFF_TOPIC)
         elif rescued is not None:
-            reply = await _respond(session, rescued, request.message, request.country)
-    if plan.note:
-        reply = reply.model_copy(update={"reply": plan.note + reply.reply})
-    return reply
+            # The model reads only this message; give its plan the same conversation.
+            if used_context:
+                before, _ = _read_with_context(request.earlier[:-1], request.earlier[-1])
+                before.title = await _fix_title(session, before.title)
+                rescued = _merge(before, rescued, request.message)
+            _keep_country(rescued, request.earlier)
+            plan = rescued
+            reply = await _respond(session, plan, request.message, request.country)
+    return ChatResponse(
+        reply=plan.note + reply.text,
+        understood=reply.understood,
+        jobs=reply.jobs,
+        more_url=reply.more_url,
+    )

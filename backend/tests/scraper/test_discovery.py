@@ -101,7 +101,7 @@ async def test_pagination_stops_at_maximum_page_limit(
     assert callable(run), "run must exist"
     factory, category_id = scrape_db
     calls: list[int] = []
-    monkeypatch.setattr(discovery, "MAX_SEEK_PAGES", 2)
+    monkeypatch.setattr(seek_client, "MAX_SEEK_PAGES", 2)
 
     async def fetch_page(_: object, __: Category, page: int) -> dict[str, Any]:
         calls.append(page)
@@ -226,9 +226,11 @@ async def test_drafts_are_saved_once_per_seek_page(
     batches: list[int] = []
     original = discovery.save_drafts
 
-    async def spy(session_factory: object, cat_id: UUID, rows: list[tuple[str, dict]]) -> None:
+    async def spy(
+        session_factory: object, cat_id: UUID, rows: list[tuple[str, dict]], source: str
+    ) -> None:
         batches.append(len(rows))
-        await original(session_factory, cat_id, rows)
+        await original(session_factory, cat_id, rows, source=source)
 
     async def fetch_page(_: object, __: Category, page: int) -> dict[str, Any]:
         if page > 2:
