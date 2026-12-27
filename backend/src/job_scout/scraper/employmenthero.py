@@ -27,6 +27,7 @@ from job_scout.scraper.normalization import (
 
 logger = logging.getLogger(__name__)
 MAX_PAGES = 50  # shortcut: a safety cap; the board is a few pages per sector.
+MAX_BROKEN_PAGES = 3  # job pages one scan may skip for answering 500
 DELAY = 1.0  # seconds between requests to their site
 BASE_URL = "https://employmenthero.com"
 USER_AGENT = "job-scout-personal/0.1"
@@ -140,6 +141,7 @@ async def listing(category: Category) -> AsyncIterator[Page]:
     if category.employmenthero_sector_id is None:
         raise AppError(ErrorCode.CATEGORY_NOT_FOUND)
     seen: set[str] = set()
+    broken = 0
     async with client() as http:
         for number in range(1, MAX_PAGES + 1):
             page_html = await fetch_list_page(
@@ -151,7 +153,16 @@ async def listing(category: Category) -> AsyncIterator[Page]:
             rows: Page = []
             for slug in slugs:
                 await asyncio.sleep(DELAY)
-                job_html = await fetch_job_page(http, slug, category.country)
+                try:
+                    job_html = await fetch_job_page(http, slug, category.country)
+                except SourceRequestError as exc:
+                    # Some listings answer 500 for good; many of them would be an outage, and
+                    # finishing the scan then would close live jobs.
+                    broken += 1
+                    if exc.status != 500 or broken > MAX_BROKEN_PAGES:
+                        raise
+                    logger.warning("Skipping Employment Hero job %s: %s", slug, exc)
+                    continue
                 if job_html is None:
                     logger.info("Employment Hero job %s is gone; skipping", slug)
                     continue
