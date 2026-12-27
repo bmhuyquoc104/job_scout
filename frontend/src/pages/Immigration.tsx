@@ -76,10 +76,16 @@ function ListChips({ lists }: { lists: string[] }) {
 }
 
 function describeChange(change: GreenListChange): string {
+  if (change.pay_rule && change.event_type !== "amount_changed") {
+    const verb = change.event_type === "removed" ? "removed" : "added";
+    return `Salary threshold ${verb}: ${change.title} (${change.amount})`;
+  }
   const tier = change.tier ? ` (Tier ${change.tier})` : "";
   switch (change.event_type) {
     case "tier_changed":
       return `${change.title}: Tier ${change.from_tier} → Tier ${change.tier}`;
+    case "amount_changed":
+      return `${change.title}: ${change.from_amount} → ${change.to_amount}`;
     case "new":
       return `${change.title} added to the list${tier}`;
     case "removed":
@@ -223,13 +229,15 @@ function ChangesPanel({
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           No changes yet. The list is checked monthly, and any role that{" "}
           {hasTiers ? "moves tier, " : ""}is added or is removed will appear
-          here.
+          here, as will a changed salary threshold.
         </Typography>
       ) : (
         <>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             {hasTiers ? `${count("tier_changed")} tier change(s), ` : ""}
             {count("new") + count("restored")} added, {count("removed")} removed
+            {count("amount_changed") > 0 &&
+              `, ${count("amount_changed")} amount change(s)`}
           </Typography>
           <Box
             component="ul"
@@ -271,7 +279,37 @@ function ChangesPanel({
   );
 }
 
+/** Salary thresholds, which apply to any job. */
+function PayRules({ rules }: { rules: GreenListRole[] }) {
+  return (
+    <Paper
+      component="section"
+      aria-label="Salary thresholds"
+      variant="outlined"
+      sx={{ p: 2, mb: 2, bgcolor: "background.paper" }}
+    >
+      <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 700 }}>
+        Salary thresholds
+      </Typography>
+      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+        {rules.map((rule) => (
+          <Typography key={rule.id} component="li" variant="body2">
+            {rule.title}: <strong>{rule.amount}</strong>. {rule.requirements}.{" "}
+            {rule.pathway}
+          </Typography>
+        ))}
+      </Box>
+    </Paper>
+  );
+}
+
+// Keyed by country, so a switch starts over: tier or list, industry, search and open role.
 export default function Immigration() {
+  const { country } = useCountry();
+  return <CountryImmigration key={country} />;
+}
+
+function CountryImmigration() {
   const { country, countryName } = useCountry();
   const { data, error } = useApi(
     () => getGreenList(country),
@@ -284,10 +322,7 @@ export default function Immigration() {
     "Unable to load changes.",
   );
   // "all", a tier ("1"/"2", New Zealand) or a list name ("CSOL", Australia).
-  const [filter, setFilter] = useState<{
-    country: string;
-    value: string | null;
-  }>({ country, value: null });
+  const [filter, setFilter] = useState<string | null>(null);
   const [industry, setIndustry] = useState("");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<GreenListRole | null>(null);
@@ -302,11 +337,7 @@ export default function Immigration() {
       ),
     [data],
   );
-  // A country switch resets the choice.
-  const active =
-    (filter.country === country ? filter.value : null) ??
-    data?.labels.default_filter ??
-    "all";
+  const active = filter ?? data?.labels.default_filter ?? "all";
   const industries = useMemo(
     () =>
       [...new Set(roles.map((role) => role.industry))].filter(Boolean).sort(),
@@ -359,18 +390,18 @@ export default function Immigration() {
         Compare routes for a job across countries →
       </Button>
       {error && <Alert severity="error">{error}</Alert>}
-      {data && data.total === 0 && (
+      {data && data.total === 0 && data.pay_rules.length === 0 && (
         <Alert severity="info">
           The {countryName} list has not been fetched yet. Run the monthly sync
           in Airflow to load it.
         </Alert>
       )}
+      {data && data.total + data.pay_rules.length > 0 && (
+        <ChangesPanel changes={changeData?.changes ?? []} hasTiers={hasTiers} />
+      )}
+      {data && data.pay_rules.length > 0 && <PayRules rules={data.pay_rules} />}
       {data && data.total > 0 && (
         <>
-          <ChangesPanel
-            changes={changeData?.changes ?? []}
-            hasTiers={hasTiers}
-          />
           <Stack
             direction={{ xs: "column", md: "row" }}
             sx={{
@@ -386,9 +417,7 @@ export default function Immigration() {
               color="primary"
               value={active}
               aria-label={hasTiers ? "Tier" : "List"}
-              onChange={(_, next: string | null) =>
-                next && setFilter({ country, value: next })
-              }
+              onChange={(_, next: string | null) => next && setFilter(next)}
             >
               <ToggleButton value="all" sx={{ textTransform: "none", px: 2 }}>
                 All · {data.total}

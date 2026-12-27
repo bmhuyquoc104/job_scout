@@ -4,9 +4,10 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from job_scout.categories.models import Category
 from job_scout.categories.service import require_enabled_category
 from job_scout.jobs.models import Job, JobEvent
 from job_scout.jobs.schemas import TrendPoint, TrendSeries
@@ -61,12 +62,21 @@ def build_trend(rows: Iterable[EventRow], today: date, days: int) -> TrendSeries
 
 async def get_trends(session: AsyncSession, category_id: UUID, days: int) -> TrendSeries:
     await require_enabled_category(session, category_id)
+    return await _series(session, JobEvent.category_id == category_id, days)
+
+
+async def get_country_trends(session: AsyncSession, country: str, days: int) -> TrendSeries:
+    enabled = select(Category.id).where(Category.country == country, Category.enabled.is_(True))
+    return await _series(session, JobEvent.category_id.in_(enabled), days)
+
+
+async def _series(session: AsyncSession, scope: ColumnElement[bool], days: int) -> TrendSeries:
     local_day = func.date(func.timezone(TIMEZONE, JobEvent.occurred_at))
     rows = (
         await session.execute(
             select(local_day, Job.seniority, JobEvent.event_type, func.count())
             .join(Job, Job.id == JobEvent.job_id)
-            .where(JobEvent.category_id == category_id)
+            .where(scope)
             .group_by(local_day, Job.seniority, JobEvent.event_type)
         )
     ).all()

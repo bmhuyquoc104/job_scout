@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_scout.jobs.models import Job, JobEvent
-from job_scout.scraper import discovery, persistence
+from job_scout.scraper import lifecycle
 from job_scout.scraper.models import JobDraft
 from tests.scraper.helpers import make_job, source_listing
 
@@ -21,7 +21,6 @@ def enriched(external_id: str, **overrides: Any) -> dict[str, Any]:
         "work_arrangements": ["Hybrid"],
         "work_types": ["Full time"],
         "salary_label": "$100,000 per year",
-        "pay_period": "Year",
         "url": f"https://www.seek.co.nz/job/{external_id}",
         "job_description": "A description",
         "nzbn": "942903",
@@ -34,12 +33,13 @@ async def promote(
     scrape_db: tuple[async_sessionmaker[AsyncSession], UUID], external_id: str, **overrides: Any
 ) -> None:
     factory, category_id = scrape_db
-    await persistence.save_outcome(
+    await lifecycle.save_outcome(
         factory,
         category_id,
         external_id,
         status="eligible",
         enriched_data=enriched(external_id, **overrides),
+        source="seek",
     )
 
 
@@ -127,8 +127,8 @@ async def test_reconcile_records_closed_once_and_reopened_for_returning_jobs(
         )
     scan_started_at = datetime(2026, 11, 1, tzinfo=UTC)
 
-    await discovery.reconcile_active_jobs(factory, category_id, scan_started_at)
-    await discovery.reconcile_active_jobs(factory, category_id, scan_started_at)
+    await lifecycle.reconcile_active_jobs(factory, category_id, scan_started_at, source="seek")
+    await lifecycle.reconcile_active_jobs(factory, category_id, scan_started_at, source="seek")
 
     assert [e.event_type for e in await events_for(factory, "ev-gone")] == ["closed"]
     assert [e.event_type for e in await events_for(factory, "ev-returned")] == ["reopened"]

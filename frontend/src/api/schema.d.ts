@@ -446,6 +446,10 @@ export interface components {
             general_routes: string[];
             /** Roles */
             roles: components["schemas"]["RouteRole"][];
+            /** Pay Rules */
+            pay_rules: components["schemas"]["RouteRole"][];
+            /** Salary Only */
+            salary_only: boolean;
         };
         /** CountryVisaStats */
         CountryVisaStats: {
@@ -488,8 +492,16 @@ export interface components {
             anzsco_code: string;
             /** Industry */
             industry: string;
+            /** Pay Rule */
+            pay_rule: boolean;
+            /** Amount */
+            amount: string | null;
             /** From Tier */
             from_tier?: number | null;
+            /** From Amount */
+            from_amount?: string | null;
+            /** To Amount */
+            to_amount?: string | null;
             /** Tier */
             tier: number | null;
         };
@@ -521,6 +533,8 @@ export interface components {
             total: number;
             /** Roles */
             roles: components["schemas"]["GreenListRoleItem"][];
+            /** Pay Rules */
+            pay_rules: components["schemas"]["GreenListRoleItem"][];
         };
         /** GreenListRoleItem */
         GreenListRoleItem: {
@@ -535,6 +549,8 @@ export interface components {
             anzsco_code: string;
             /** Industry */
             industry: string;
+            /** Amount */
+            amount: string | null;
             /** Tier */
             tier: number | null;
             /** Lists */
@@ -629,6 +645,8 @@ export interface components {
             arrangements: string[];
             /** Work Types */
             work_types: string[];
+            /** Sources */
+            sources: ("seek" | "employmenthero" | "indeed" | "glassdoor" | "jobbank" | "arbeitnow" | "iamexpat")[];
         };
         /** JobListItem */
         JobListItem: {
@@ -738,13 +756,6 @@ export interface components {
         MatchRequest: {
             /** Years */
             years?: number | null;
-            /** Limit */
-            limit?: number | null;
-            /**
-             * Visa Only
-             * @default false
-             */
-            visa_only: boolean;
             /** Skills */
             skills: string[];
             /**
@@ -774,12 +785,16 @@ export interface components {
             title: string;
             /** Code */
             code: string;
+            /** Amount */
+            amount: string | null;
             /** Tier */
             tier: number | null;
             /** Lists */
             lists: string[];
             /** Pathway */
             pathway: string;
+            /** Requirements */
+            requirements: string;
         };
         /** RoutesResponse */
         RoutesResponse: {

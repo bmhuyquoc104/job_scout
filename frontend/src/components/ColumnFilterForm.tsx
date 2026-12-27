@@ -10,34 +10,18 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { SOURCE_LABELS, type JobSource, type JobStatus } from "../api/client";
+import { sourceLabel } from "../api/client";
 import {
   FIELD_LABELS,
   clearFilter,
   isFilterActive,
   type FilterField,
 } from "../api/jobFilterFields";
-import type { SalaryFilter, VisaFilter } from "../api/jobParams";
+import { OPTIONS } from "../api/jobParams";
 import { SENIORITY_LABELS, SENIORITY_ORDER } from "../api/labels";
 import { useCountry } from "../country/CountryContext";
 import DebouncedField from "./DebouncedField";
 import { useJobTable } from "./JobTableContext";
-
-const STATUS_OPTIONS: { value: JobStatus; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "open", label: "Open" },
-  { value: "closed", label: "Closed" },
-];
-const VISA_OPTIONS: { value: VisaFilter; label: string }[] = [
-  { value: "any", label: "Any" },
-  { value: "offered", label: "Offered" },
-  { value: "not_mentioned", label: "Not mentioned" },
-];
-const SALARY_OPTIONS: { value: SalaryFilter; label: string }[] = [
-  { value: "any", label: "Any" },
-  { value: "listed", label: "Has a figure" },
-  { value: "unlisted", label: "No figure" },
-];
 
 /** The filter controls for one column, shown inside that column's menu. */
 export default function ColumnFilterForm({ field }: { field: FilterField }) {
@@ -84,6 +68,27 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
     return [...new Set([...values, ...params[key]])].sort();
   }
 
+  function radios(
+    key: "status" | "source" | "visa" | "salary",
+    options: Record<string, string>,
+  ) {
+    return (
+      <RadioGroup
+        value={params[key]}
+        onChange={(event) => update({ [key]: event.target.value })}
+      >
+        {Object.entries(options).map(([value, label]) => (
+          <FormControlLabel
+            key={value}
+            value={value}
+            label={label}
+            control={<Radio size="small" />}
+          />
+        ))}
+      </RadioGroup>
+    );
+  }
+
   let control;
   switch (field) {
     case "position":
@@ -100,63 +105,21 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
       );
       break;
     case "status":
-      control = (
-        <RadioGroup
-          value={params.status}
-          onChange={(event) =>
-            update({ status: event.target.value as JobStatus })
-          }
-        >
-          {STATUS_OPTIONS.map((option) => (
-            <FormControlLabel
-              key={option.value}
-              value={option.value}
-              label={option.label}
-              control={<Radio size="small" />}
-            />
-          ))}
-        </RadioGroup>
-      );
+      control = radios("status", OPTIONS.status);
       break;
     case "source":
-      control = (
-        <RadioGroup
-          value={params.source}
-          onChange={(event) =>
-            update({ source: event.target.value as JobSource | "" })
-          }
-        >
-          {[["", "All sources"], ...Object.entries(SOURCE_LABELS)].map(
-            ([value, label]) => (
-              <FormControlLabel
-                key={value}
-                value={value}
-                label={label}
-                control={<Radio size="small" />}
-              />
-            ),
-          )}
-        </RadioGroup>
-      );
+      // The category's sources, plus one already chosen that it no longer has.
+      control = radios("source", {
+        "": "All sources",
+        ...Object.fromEntries(
+          [...new Set([...(facets?.sources ?? []), params.source])]
+            .filter(Boolean)
+            .map((source) => [source, sourceLabel(source)]),
+        ),
+      });
       break;
     case "visa":
-      control = (
-        <RadioGroup
-          value={params.visa}
-          onChange={(event) =>
-            update({ visa: event.target.value as VisaFilter })
-          }
-        >
-          {VISA_OPTIONS.map((option) => (
-            <FormControlLabel
-              key={option.value}
-              value={option.value}
-              label={option.label}
-              control={<Radio size="small" />}
-            />
-          ))}
-        </RadioGroup>
-      );
+      control = radios("visa", OPTIONS.visa);
       break;
     case "arrangement":
       control = checklist("arrangement", known("arrangement", facets?.arrangements));
@@ -170,21 +133,7 @@ export default function ColumnFilterForm({ field }: { field: FilterField }) {
     case "salary":
       control = (
         <>
-          <RadioGroup
-            value={params.salary}
-            onChange={(event) =>
-              update({ salary: event.target.value as SalaryFilter })
-            }
-          >
-            {SALARY_OPTIONS.map((option) => (
-              <FormControlLabel
-                key={option.value}
-                value={option.value}
-                label={option.label}
-                control={<Radio size="small" />}
-              />
-            ))}
-          </RadioGroup>
+          {radios("salary", OPTIONS.salary)}
           <Box sx={{ mt: 1 }}>
             <DebouncedField
               key={resetCount}

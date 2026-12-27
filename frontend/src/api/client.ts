@@ -125,13 +125,12 @@ export async function getMatches(
   skills: string[],
   country: string,
   years: number | null,
-  options: { limit?: number; visaOnly?: boolean } = {},
 ): Promise<JobMatch[]> {
   return parse(
     await fetch("/api/matches", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ skills, country, years, limit: options.limit, visa_only: options.visaOnly }),
+      body: JSON.stringify({ skills, country, years }),
     }),
   );
 }

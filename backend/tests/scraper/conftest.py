@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from job_scout.scraper import enrichment, http_client, seek_client
+from job_scout.scraper import employer_check, http_client, seek_client
 
 
 @pytest.fixture
@@ -40,6 +40,6 @@ def fake_browser(monkeypatch: pytest.MonkeyPatch) -> None:
     async def no_description(*_: object) -> None:  # keep the search teaser; no network
         return None
 
-    monkeypatch.setattr(enrichment, "async_playwright", Playwright, raising=False)
+    monkeypatch.setattr(employer_check, "async_playwright", Playwright, raising=False)
     monkeypatch.setattr(http_client, "client", Http)
     monkeypatch.setattr(seek_client, "fetch_description", no_description)

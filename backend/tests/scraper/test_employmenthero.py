@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_scout.core.errors import AppError, ErrorCode, SourceRequestError
 from job_scout.jobs.models import Job
-from job_scout.scraper import discovery, employmenthero, immigration_client, runner
+from job_scout.scraper import discovery, employmenthero, immigration_client, lifecycle, runner
 from job_scout.scraper.models import JobDraft
+from job_scout.scraper.sources import SOURCES
 from tests.scraper.helpers import make_job, source_listing
 
 
@@ -50,12 +51,12 @@ def job_page(title: str = "Data Engineer", **overrides: object) -> str:
 
 
 def test_parse_job_slugs_dedupes_and_keeps_order() -> None:
-    assert employmenthero.parse_job_slugs(list_page("a-1", "b-2")) == ["a-1", "b-2"]
-    assert employmenthero.parse_job_slugs("<html>no jobs</html>") == []
+    assert employmenthero.parse_job_slugs(list_page("a-1", "b-2"), country="NZ") == ["a-1", "b-2"]
+    assert employmenthero.parse_job_slugs("<html>no jobs</html>", country="NZ") == []
 
 
 def test_parse_job_posting_adds_id_and_url() -> None:
-    payload = employmenthero.parse_job_posting(job_page(), "acme-data-engineer-x1")
+    payload = employmenthero.parse_job_posting(job_page(), "acme-data-engineer-x1", country="NZ")
     assert payload["id"] == "acme-data-engineer-x1"
     assert payload["url"] == "https://employmenthero.com/nz/jobs/position/acme-data-engineer-x1/"
     assert payload["title"] == "Data Engineer"
@@ -63,11 +64,11 @@ def test_parse_job_posting_adds_id_and_url() -> None:
 
 def test_parse_job_posting_without_a_posting_is_a_source_error() -> None:
     with pytest.raises(AppError):
-        employmenthero.parse_job_posting("<html>blocked</html>", "slug")
+        employmenthero.parse_job_posting("<html>blocked</html>", "slug", country="NZ")
 
 
 def test_normalize_listing_maps_the_posting() -> None:
-    payload = employmenthero.parse_job_posting(job_page(), "slug-1")
+    payload = employmenthero.parse_job_posting(job_page(), "slug-1", country="NZ")
     listing = employmenthero.normalize_listing(payload)
     assert listing.source == "employmenthero"
     assert listing.external_id == "slug-1"
@@ -76,14 +77,15 @@ def test_normalize_listing_maps_the_posting() -> None:
     assert listing.location == "Hamilton Lake, Waikato"
     assert listing.work_types == ["Full time"]
     assert listing.salary_label == "$110,000 - $150,000 per year"
-    assert listing.pay_period == "Year"
     assert listing.listed_at == datetime(2026, 11, 2, tzinfo=UTC)
     assert listing.url.endswith("/slug-1/")
 
 
 def test_normalize_listing_without_salary_or_location() -> None:
     payload = employmenthero.parse_job_posting(
-        job_page(baseSalary=None, jobLocation=None, jobLocationType="TELECOMMUTE"), "slug-2"
+        job_page(baseSalary=None, jobLocation=None, jobLocationType="TELECOMMUTE"),
+        "slug-2",
+        country="NZ",
     )
     listing = employmenthero.normalize_listing(payload)
     assert listing.salary_label == ""
@@ -92,7 +94,7 @@ def test_normalize_listing_without_salary_or_location() -> None:
 
 
 def test_build_description_turns_html_into_readable_text() -> None:
-    payload = employmenthero.parse_job_posting(job_page(), "slug-3")
+    payload = employmenthero.parse_job_posting(job_page(), "slug-3", country="NZ")
     assert employmenthero.build_description(payload) == "About\nBuild pipelines.\n• SQL"
 
 
@@ -215,7 +217,7 @@ async def test_reconcile_only_closes_jobs_from_its_own_source(
         await session.commit()
 
     # A scan of one source that sees nothing must not touch the other source's jobs.
-    await discovery.reconcile_active_jobs(
+    await lifecycle.reconcile_active_jobs(
         factory, category_id, datetime(2026, 11, 1, tzinfo=UTC), source="employmenthero"
     )
 
@@ -244,7 +246,7 @@ async def test_a_seek_draft_with_the_same_id_does_not_count_as_seen_for_employme
         )
         await session.commit()
 
-    await discovery.reconcile_active_jobs(
+    await lifecycle.reconcile_active_jobs(
         factory, category_id, datetime(2000, 1, 1, tzinfo=UTC), source="employmenthero"
     )
 
@@ -310,3 +312,12 @@ async def test_discovery_skips_only_a_few_pages_that_answer_500(
             await discovery.discover(factory, category_id, "employmenthero")
     else:
         assert (await discovery.discover(factory, category_id, "employmenthero")).fetched == 1
+
+
+def test_only_countries_with_a_board_are_covered() -> None:
+    sql = " ".join(
+        str(clause.compile(compile_kwargs={"literal_binds": True}))
+        for clause in SOURCES["employmenthero"].covers
+    )
+
+    assert "'AU'" in sql and "'NZ'" in sql  # a sector id on another country is not scraped

@@ -24,10 +24,10 @@ async def test_fetch_description_turns_html_into_text() -> None:
     body = {
         "data": {"jobDetails": {"job": {"content": "<p>Hello&nbsp;there</p><ul><li>One</li></ul>"}}}
     }
-    text = await backfill.fetch_description(_Http(body), "1")  # type: ignore[arg-type]
+    text = await backfill.fetch_description(_Http(body), "1", country="NZ")  # type: ignore[arg-type]
     assert text == "Hello there\n• One"
 
 
 async def test_fetch_description_is_none_when_seek_has_no_job() -> None:
     body = {"data": {"jobDetails": {"job": None}}}
-    assert await backfill.fetch_description(_Http(body), "1") is None  # type: ignore[arg-type]
+    assert await backfill.fetch_description(_Http(body), "1", country="NZ") is None  # type: ignore[arg-type]

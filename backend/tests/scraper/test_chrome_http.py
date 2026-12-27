@@ -44,4 +44,4 @@ async def test_a_retry_is_logged_with_its_status_and_wait(monkeypatch, caplog) -
 def test_job_bank_client_uses_http_1_1_to_avoid_http_2_stream_resets() -> None:
     from job_scout.scraper import jobbank
 
-    assert jobbank.client().http_version == "v1"
+    assert jobbank.client(country="CA").http_version == "v1"

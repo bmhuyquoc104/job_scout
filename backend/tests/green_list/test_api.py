@@ -2,6 +2,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_scout.core.countries import COUNTRIES
+from job_scout.green_list.models import GreenListRole
 from job_scout.green_list.parsing import parse_record
 from job_scout.green_list.sync import apply_sync
 from tests.green_list.conftest import TIER_1, TIER_2, inz_record
@@ -35,6 +36,7 @@ async def test_an_empty_table_returns_zeros(green_api: AsyncClient) -> None:
         "tier_2": 0,
         "total": 0,
         "roles": [],
+        "pay_rules": [],
     }
     assert (await green_api.get("/api/green-list/changes")).json() == {"changes": []}
 
@@ -43,7 +45,9 @@ async def test_roles_come_with_tier_counts_sorted_by_title(
     green_api: AsyncClient, green_db: Factory
 ) -> None:
     await apply_sync(
-        green_db, roles(("1", "Welder", TIER_2), ("2", "Nurse", TIER_1), ("3", "Architect", TIER_1))
+        green_db,
+        roles(("1", "Welder", TIER_2), ("2", "Nurse", TIER_1), ("3", "Architect", TIER_1)),
+        country="NZ",
     )
 
     body = (await green_api.get("/api/green-list")).json()
@@ -61,9 +65,11 @@ async def test_a_role_that_changed_tier_says_so_and_a_removed_one_is_hidden(
     green_api: AsyncClient, green_db: Factory
 ) -> None:
     await apply_sync(
-        green_db, roles(("1", "Welder", TIER_2), ("2", "Nurse", TIER_1), ("3", "Chef", TIER_1))
+        green_db,
+        roles(("1", "Welder", TIER_2), ("2", "Nurse", TIER_1), ("3", "Chef", TIER_1)),
+        country="NZ",
     )
-    await apply_sync(green_db, roles(("1", "Welder", TIER_1), ("2", "Nurse", TIER_1)))
+    await apply_sync(green_db, roles(("1", "Welder", TIER_1), ("2", "Nurse", TIER_1)), country="NZ")
 
     body = (await green_api.get("/api/green-list")).json()
 
@@ -78,10 +84,14 @@ async def test_changes_list_newest_first_with_what_changed(
     green_api: AsyncClient, green_db: Factory
 ) -> None:
     await apply_sync(
-        green_db, roles(("1", "Welder", TIER_2), ("2", "Nurse", TIER_1), ("3", "Chef", TIER_1))
+        green_db,
+        roles(("1", "Welder", TIER_2), ("2", "Nurse", TIER_1), ("3", "Chef", TIER_1)),
+        country="NZ",
     )
     await apply_sync(
-        green_db, roles(("1", "Welder", TIER_1), ("2", "Nurse", TIER_1), ("4", "Plumber", TIER_2))
+        green_db,
+        roles(("1", "Welder", TIER_1), ("2", "Nurse", TIER_1), ("4", "Plumber", TIER_2)),
+        country="NZ",
     )
 
     changes = (await green_api.get("/api/green-list/changes?days=90")).json()["changes"]
@@ -102,3 +112,27 @@ async def test_changes_validate_the_period(green_api: AsyncClient) -> None:
         response = await green_api.get(f"/api/green-list/changes?{query}")
         assert response.status_code == 422, query
         assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_pay_rules_come_apart_from_the_occupations(
+    green_api: AsyncClient, green_db: Factory
+) -> None:
+    async with green_db() as session, session.begin():
+        for record_id, amount in (("nurse", None), ("standard", "€1")):
+            session.add(
+                GreenListRole(
+                    country="IE",
+                    record_id=record_id,
+                    title=record_id,
+                    anzsco_code="1",
+                    industry="Health",
+                    amount=amount,
+                    raw={},
+                )
+            )
+
+    body = (await green_api.get("/api/green-list", params={"country": "IE"})).json()
+
+    assert body["total"] == 1
+    assert [r["title"] for r in body["roles"]] == ["nurse"]
+    assert [r["title"] for r in body["pay_rules"]] == ["standard"]

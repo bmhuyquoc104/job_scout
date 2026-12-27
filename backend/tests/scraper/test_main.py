@@ -119,7 +119,7 @@ async def test_phases_reject_unknown_category(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(phases, "session_factory", lambda: _Session(None))
 
     with pytest.raises(AppError) as error:
-        await phases.discover_phase("missing")
+        await phases.discover_phase("missing", source="seek")
 
     assert error.value.code is ErrorCode.CATEGORY_NOT_FOUND
 
@@ -138,7 +138,7 @@ async def test_reconcile_phase_passes_parsed_timestamp(monkeypatch: pytest.Monke
     )
     monkeypatch.setattr(phases, "reconcile_active_jobs", reconcile)
 
-    await phases.reconcile_phase("ict", SCAN_STARTED_AT.isoformat())
+    await phases.reconcile_phase("ict", SCAN_STARTED_AT.isoformat(), source="seek")
 
     assert seen == [(category_id, SCAN_STARTED_AT, "seek")]
 
@@ -149,7 +149,7 @@ async def test_reconcile_phase_rejects_an_invalid_timestamp(
     monkeypatch.setattr(phases, "session_factory", lambda: _Session(SimpleNamespace(id=uuid4())))
 
     with pytest.raises(AppError) as error:
-        await phases.reconcile_phase("ict", "not-a-date")
+        await phases.reconcile_phase("ict", "not-a-date", source="seek")
 
     assert error.value.code is ErrorCode.INVALID_SCAN_TIMESTAMP
 

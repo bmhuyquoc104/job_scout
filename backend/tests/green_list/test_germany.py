@@ -14,12 +14,12 @@ PAGE = (
 def test_the_blue_card_thresholds_become_two_roles_with_their_year() -> None:
     standard, reduced = parse_blue_card_page(PAGE)
 
-    assert (standard.record_id, standard.anzsco_code, standard.industry) == (
+    assert (standard.record_id, standard.amount, standard.industry) == (
         "blue-card-standard",
         "€50,700",
         "Salary threshold 2026",
     )
-    assert (reduced.record_id, reduced.anzsco_code) == ("blue-card-reduced", "€45,934.20")
+    assert (reduced.record_id, reduced.amount) == ("blue-card-reduced", "€45,934.20")
     assert reduced.lists == ("EU Blue Card",)
     assert "IT specialists" in reduced.title
 

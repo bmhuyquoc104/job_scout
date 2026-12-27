@@ -18,7 +18,7 @@ from curl_cffi.requests import AsyncSession
 from job_scout.core.errors import AppError, ErrorCode, SourceRequestError
 from job_scout.green_list.parsing import html_to_text
 from job_scout.scraper import http_client
-from job_scout.scraper.normalization import NormalizedListing
+from job_scout.scraper.normalization import NormalizedListing, unreadable
 
 logger = logging.getLogger(__name__)
 BASE = "https://www.iamexpat.nl"
@@ -38,22 +38,18 @@ def parse_list_page(page: str) -> list[str]:
 
 def _object_around(text: str, position: int) -> dict[str, Any] | None:
     """The smallest JSON object that starts before `position` and holds it."""
+    decoder = json.JSONDecoder()
     start = position
     while start > 0:
         start -= 1
         if text[start] != "{":
             continue
-        depth = 0
-        for end in range(start, len(text)):
-            depth += (text[end] == "{") - (text[end] == "}")
-            if depth == 0:
-                try:
-                    found = json.loads(text[start : end + 1])
-                except ValueError:
-                    break
-                if isinstance(found, dict) and "description" in found:
-                    return found
-                break
+        try:  # a real JSON read, so braces inside strings do not count
+            found, end = decoder.raw_decode(text, start)
+        except ValueError:
+            continue
+        if end > position and isinstance(found, dict) and "description" in found:
+            return found
     return None
 
 
@@ -67,13 +63,13 @@ def parse_job_page(page: str, href: str) -> dict[str, Any]:
     raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"No JobPosting on IamExpat page {href}")
 
 
-def client(country: str = "NL") -> AsyncSession:
+def client(country: str) -> AsyncSession:
     if country != "NL":
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "IamExpat only covers the Netherlands")
     return http_client.client()
 
 
-async def pages(http: AsyncSession, country: str = "NL") -> AsyncIterator[list[dict[str, Any]]]:
+async def pages(http: AsyncSession, country: str) -> AsyncIterator[list[dict[str, Any]]]:
     seen: set[str] = set()
     for number in range(1, MAX_PAGES + 1):
         url = f"{BASE}{SECTION}" + (f"?page={number}" if number > 1 else "")
@@ -94,10 +90,13 @@ async def pages(http: AsyncSession, country: str = "NL") -> AsyncIterator[list[d
                 if isinstance(exc, SourceRequestError) and exc.status != 404:
                     raise  # blocked or down, not one dead link
                 # The list can still link a job that was just taken down; one dead page must
-                # not stop the whole scrape.
+                # not stop the whole scrape. A page that loads but cannot be parsed is still a
+                # listed job, so it must not be closed.
                 logger.warning("Skipping IamExpat job: %s", exc)
+                if not isinstance(exc, SourceRequestError):
+                    jobs.append(unreadable(href.rsplit("/", 1)[-1]))
             await asyncio.sleep(DETAIL_DELAY)
-        if number == 1 and not jobs:  # a broken parser, not dead links: reconciling would close all
+        if number == 1 and not jobs:  # every link dead: reconciling would close all
             raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "No job on the first page was readable")
         yield jobs
     raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Exceeded {MAX_PAGES} IamExpat pages")
@@ -120,7 +119,6 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
         work_arrangements=[],
         work_types=[],
         salary_label="",
-        pay_period="",
         url=str(payload.get("url") or ""),
     )
 

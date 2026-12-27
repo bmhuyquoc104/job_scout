@@ -2,6 +2,7 @@
 
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from difflib import get_close_matches
@@ -31,7 +32,7 @@ from job_scout.config import settings
 from job_scout.core.countries import COUNTRIES
 from job_scout.core.rate_limit import RateLimiter
 from job_scout.green_list import service as green_list
-from job_scout.green_list.schemas import CountryRoutes
+from job_scout.green_list.schemas import CountryRoutes, GreenListRoleItem, RouteRole
 from job_scout.jobs import compare, locations, service, trends
 from job_scout.jobs.schemas import JobListItem, JobQuery
 from job_scout.jobs.titles import LEVEL_WORDS, core_words
@@ -177,7 +178,23 @@ def _short(text: str) -> str:
     return re.split(r"(?<=[.!?])\s", " ".join(text.split()), maxsplit=1)[0]
 
 
+def _thresholds(rules: Sequence[RouteRole | GreenListRoleItem]) -> str:
+    lines = [
+        f"- {rule.title} ({rule.amount})" + (f": {rule.requirements}" if rule.requirements else "")
+        for rule in rules
+    ]
+    return "\nSalary thresholds:\n" + "\n".join(lines) if lines else ""
+
+
+def _nothing_matched(routes: list[CountryRoutes]) -> bool:
+    """No match on any list: usually a misread role. Countries without a list can't say."""
+    listed = [c for c in routes if not c.salary_only]
+    return bool(listed) and not any(c.roles for c in listed)
+
+
 def _match_line(c: CountryRoutes) -> str:
+    if c.salary_only:
+        return f"- {c.country_name}: no priority list, salary thresholds apply"
     matches = f"{len(c.roles)} match{'es' * (len(c.roles) != 1)}" if c.roles else "none"
     return f"- {c.country_name}: {matches} on the {c.list_name}"
 
@@ -196,7 +213,7 @@ async def _between(session: AsyncSession, plan: Plan) -> Answer:
             f"{names} for '{plan.title}':\n{lines}\n"
             f"Counts show list matches, not how easy a route is. {LEGAL}",
             # A role on no list is usually a misread, not a real role.
-            missed=not any(c.roles for c in routes),
+            missed=_nothing_matched(routes),
         )
     blocks = [
         f"{COUNTRIES[code].name} ({COUNTRIES[code].occupation_list_name}):\n"
@@ -226,7 +243,7 @@ async def _immigration(session: AsyncSession, plan: Plan) -> Answer:
             + "\n".join(lines)
             + "\nCounts show list matches, not how easy a route is. This is a summary, not legal "
             "advice. Ask about one country for its routes.",
-            missed=not any(c.roles for c in routes),
+            missed=_nothing_matched(routes),
         )
     country = COUNTRIES[plan.country]
     general = [f"- {route}" for route in country.general_routes]
@@ -234,9 +251,11 @@ async def _immigration(session: AsyncSession, plan: Plan) -> Answer:
         f"This is a summary, not legal advice; check {country.immigration_body} for current rules."
     )
     if not plan.title:
+        listed = await green_list.get_green_list(session, plan.country)
         return Answer(
             f"{country.name}: the main routes are\n"
             + "\n".join(general)
+            + _thresholds(listed.pay_rules)
             + f"\nPriority list: {country.occupation_list_name}. To check a job, ask for example "
             f"'what are the routes for a data engineer in {country.name}'.\n{advice}"
         )
@@ -245,9 +264,18 @@ async def _immigration(session: AsyncSession, plan: Plan) -> Answer:
         for c in (await green_list.get_routes(session, plan.title)).countries
         if c.country == plan.country
     )
+    thresholds = _thresholds(match.pay_rules)
+    if match.salary_only:
+        return Answer(
+            f"{country.name} has no priority list.{thresholds}"
+            "\nOther routes:\n" + "\n".join(general) + f"\n{advice}"
+        )
     if not match.roles:
         head = f"{country.name}: '{plan.title}' isn't on the {country.occupation_list_name}."
-        return Answer(head + "\nOther routes:\n" + "\n".join(general) + f"\n{advice}", missed=True)
+        return Answer(
+            head + thresholds + "\nOther routes:\n" + "\n".join(general) + f"\n{advice}",
+            missed=True,
+        )
     shown = match.roles[:MAX_ROLES]
     roles = [f"- {role.title} ({role.code})" for role in shown]
     # Roles on one list usually share the same pathway text, so each distinct one is said once.
@@ -261,6 +289,7 @@ async def _immigration(session: AsyncSession, plan: Plan) -> Answer:
         + "\n"
         + "\n".join(roles)
         + "".join(f"\n{pathway}" for pathway in pathways)
+        + thresholds
         + "\nOther routes:\n"
         + "\n".join(general)
         + f"\n{advice}"
@@ -297,18 +326,14 @@ def _condition(plan: Plan, key: str) -> str:
     return f"{LABELS[key]}: {', '.join(value)}"
 
 
-async def _explain_no_match(
-    session, plan: Plan, category_id: UUID, name: str, query
-) -> tuple[str, bool]:
+async def _explain_no_match(session, plan: Plan, name: str, query) -> tuple[str, bool]:
     """Say which condition removed every job, by counting the jobs left when each is dropped."""
     conditions = [*plan.filters, *(["window"] if plan.days_given else [])]
     freed = []
     for key in conditions:
-        total = (
-            await service.list_category_jobs(
-                session, category_id, query(plan.title, plan.location, skip=key)
-            )
-        ).total
+        _, total = await service.list_country_jobs(
+            session, plan.country, query(plan.title, plan.location, skip=key)
+        )
         if total:
             freed.append(f"- Without {_condition(plan, key)}: {_jobs(total)}")
     what = f"'{plan.title}'" if plan.title else "that"
@@ -321,7 +346,7 @@ async def _explain_no_match(
 
 
 async def _search(
-    session: AsyncSession, plan: Plan, category_id: UUID, name: str, vague: bool
+    session: AsyncSession, plan: Plan, category_ids: list[UUID], name: str, vague: bool
 ) -> Answer | None:
     """The jobs found; None means a likely non-search question."""
 
@@ -337,12 +362,12 @@ async def _search(
         )
 
     used = query(plan.title, plan.location)
-    result = await service.list_category_jobs(session, category_id, used)
-    if not result.total and plan.location:
+    found, total = await service.list_country_jobs(session, plan.country, used)
+    if not total and plan.location:
         # "in tech" is not a place after all, so read those words as part of the title.
         used = query(f"{plan.title} {plan.location}".strip())
-        result = await service.list_category_jobs(session, category_id, used)
-        if not result.total:
+        found, total = await service.list_country_jobs(session, plan.country, used)
+        if not total:
             reply = (
                 f"I couldn't find any open jobs in '{plan.location}'. "
                 f"I only cover jobs in {_covered()}. "
@@ -352,16 +377,20 @@ async def _search(
     window = (
         f" listed in the last {plan.days} day{'s' * (plan.days != 1)}" if plan.days_given else ""
     )
-    if not result.total:
+    if not total:
         if vague:
             return None
         # Only the bare "nothing matches" is a miss; naming the filter to drop is an answer.
-        text, freed = await _explain_no_match(session, plan, category_id, name, query)
+        text, freed = await _explain_no_match(session, plan, name, query)
         return Answer(text, missed=not freed)
-    more = _jobs_page(category_id, used) if result.total > len(result.items) else None
+    # shortcut: the jobs page shows one category, so a country with several gets no "more" link;
+    # add a country-wide jobs page when a second category is enabled.
+    more = None
+    if len(category_ids) == 1 and total > len(found):
+        more = _jobs_page(category_ids[0], used)
     return Answer(
-        f"{name}: Found {result.total} open jobs{window}. The newest {len(result.items)}:",
-        jobs=result.items,
+        f"{name}: Found {total} open jobs{window}. The newest {len(found)}:",
+        jobs=found,
         more_url=more,
     )
 
@@ -396,15 +425,13 @@ async def _respond(
     if plan.intent in ("compare", "visa"):
         return replace(await _by_country(session, plan), understood=understood)
 
-    category = next(
-        (c for c in await categories.list_categories(session) if c.country == plan.country), None
-    )
-    if category is None:
+    own = [c.id for c in await categories.list_categories(session) if c.country == plan.country]
+    if not own:
         return Answer(NEEDS_COUNTRY, understood, missed=True)
     name = COUNTRIES[plan.country].name
     if plan.intent == "trend":
         days = max(plan.days, 7)  # a trend needs at least a week of history
-        points = (await trends.get_trends(session, category.id, days)).points
+        points = (await trends.get_country_trends(session, plan.country, days)).points
         if not points:
             reply = f"No job history for {name} in the last {days} days yet."
         else:
@@ -413,11 +440,11 @@ async def _respond(
                 f"({points[-1].total_open - points[0].total_open:+,}) in the last {days} days."
             )
     elif plan.intent == "regions":
-        regions = (await locations.get_location_breakdown(session, category.id)).regions[:5]
+        regions = (await locations.get_country_locations(session, plan.country)).regions[:5]
         lines = [f"- {r.region}: {r.count}" for r in regions]
         reply = f"Where the open jobs in {name} are:\n" + "\n".join(lines)
     else:
-        found = await _search(session, plan, category.id, name, vague)
+        found = await _search(session, plan, own, name, vague)
         if found is None:
             return Answer(
                 f"I couldn't find any open jobs for '{plan.title}', and I'm not sure I understood "

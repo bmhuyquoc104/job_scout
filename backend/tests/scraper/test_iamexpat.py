@@ -147,6 +147,16 @@ async def test_a_listed_job_whose_page_has_no_posting_is_skipped(
     monkeypatch.setattr(iamexpat.http_client, "request", fake_request)
     monkeypatch.setattr(iamexpat.asyncio, "sleep", no_sleep)
 
-    collected = [p["id"] async for page in iamexpat.pages(object(), "NL") for p in page]  # type: ignore[arg-type]
+    collected = [p async for page in iamexpat.pages(object(), "NL") for p in page]  # type: ignore[arg-type]
 
-    assert collected == ["idA00000001"]
+    # Still listed, so it must not look taken down.
+    assert [p["id"] for p in collected] == ["idA00000001", "idG00000002"]
+    assert collected[1] == {"id": "idG00000002", "unreadable": True}
+
+
+def test_a_brace_inside_the_description_does_not_hide_the_posting() -> None:
+    data = posting(description="<p>Use a } wisely {</p>")
+
+    payload = iamexpat.parse_job_page(job_page(data), f"{SECTION}/x/abc123")
+
+    assert payload["description"] == data["description"]

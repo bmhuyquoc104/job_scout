@@ -1,14 +1,14 @@
 """The Netherlands' highly skilled migrant and EU Blue Card salary amounts, from the IND's page.
 
 The Netherlands has no priority-occupation list for IT: the rule is a minimum gross monthly
-salary, indexed each January and July. Each amount is stored as a role (its amount in the
-`anzsco_code` column), like Germany's thresholds, so the monthly sync records when they change.
+salary, indexed each January and July. Each amount is stored as a pay rule (a role with an
+`amount`), like Germany's thresholds, so the monthly sync records when they change.
 """
 
 import re
 
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.green_list.parsing import SALARY_THRESHOLD, RoleRecord, html_to_text
+from job_scout.green_list.parsing import RoleRecord, html_to_text
 from job_scout.scraper import http_client
 
 URL = "https://ind.nl/en/required-amounts-income-requirements"
@@ -64,8 +64,9 @@ def parse_amounts_page(page: str) -> list[RoleRecord]:
             RoleRecord(
                 record_id=slug,
                 title=title,
-                anzsco_code=f"€{amount} a month",
-                industry=f"{SALARY_THRESHOLD} {year.group(1)}",
+                anzsco_code="",
+                amount=f"€{amount} a month",
+                industry=f"Salary threshold {year.group(1)}",
                 tier=None,
                 pathway=pathway,
                 requirements="Minimum gross salary per month, without holiday allowance",

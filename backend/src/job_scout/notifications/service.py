@@ -34,6 +34,7 @@ class PolicyResult:
     tier_changed: int = 0
     removed: int = 0
     restored: int = 0
+    amount_changed: int = 0
 
 
 def _source(dag: str) -> str:
@@ -95,6 +96,9 @@ def _policy_line(result: PolicyResult) -> str:
         else "",
         f"{result.removed} removed" if result.removed else "",
         f"{result.restored} restored" if result.restored else "",
+        f"{result.amount_changed} salary threshold{'s' * (result.amount_changed != 1)} changed"
+        if result.amount_changed
+        else "",
     ]
     return f"• **{result.country}**: {' · '.join(c for c in changes if c) or 'no changes'}"
 
@@ -104,7 +108,8 @@ def render_policy_summary(results: list[PolicyResult], finished: int) -> dict[st
     changed = sum(
         1
         for r in ordered
-        if not r.baseline and (r.created or r.tier_changed or r.removed or r.restored)
+        if not r.baseline
+        and (r.created or r.tier_changed or r.removed or r.restored or r.amount_changed)
     )
     countries = f"{len(ordered)} {'country' if len(ordered) == 1 else 'countries'} checked"
     embed = {

@@ -1,8 +1,14 @@
+"""Every change to a draft's status and to whether a job is open, with the events each makes.
+
+Drafts: pending -> eligible | ineligible | failed (retried) | delisted (left the board).
+Discovery and enrichment only report what they saw.
+"""
+
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -14,16 +20,14 @@ from job_scout.scraper.facts import job_facts
 from job_scout.scraper.models import JobDraft
 from job_scout.scraper.normalization import NormalizedListing
 
-# SEEK adds per-request noise (tracking token, A/B tags, "3d ago" text). Left in, it makes every
-# re-seen listing look changed and sends it back through enrichment on every run.
-NOISY_PAYLOAD_KEYS = frozenset({"tracking", "solMetadata", "listingDateDisplay"})
+MAX_ENRICH_ATTEMPTS = 3  # a failed draft is retried this often, then left until it changes
 
 
 async def save_drafts(
     session_factory: async_sessionmaker[AsyncSession],
     category_id: UUID,
     rows: list[tuple[str, dict[str, Any]]],
-    source: str = "seek",
+    source: str,
 ) -> None:
     """Upsert one page of drafts in a single transaction. Keys must be unique."""
     if not rows:
@@ -34,7 +38,7 @@ async def save_drafts(
                 "category_id": category_id,
                 "source": source,
                 "external_id": external_id,
-                "raw_payload": {k: v for k, v in payload.items() if k not in NOISY_PAYLOAD_KEYS},
+                "raw_payload": payload,
             }
             for external_id, payload in rows
         ]
@@ -64,6 +68,27 @@ async def save_drafts(
         )
 
 
+async def mark_seen(
+    session_factory: async_sessionmaker[AsyncSession],
+    category_id: UUID,
+    external_ids: list[str],
+    source: str,
+) -> None:
+    """The source still lists these ads but they could not be read: only record the sighting."""
+    if not external_ids:
+        return
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            update(JobDraft)
+            .where(
+                JobDraft.category_id == category_id,
+                JobDraft.source == source,
+                JobDraft.external_id.in_(external_ids),
+            )
+            .values(last_seen_at=func.now())
+        )
+
+
 # Content fields whose change counts as an "updated" job event.
 TRACKED_JOB_FIELDS = (
     "company_name",
@@ -71,13 +96,37 @@ TRACKED_JOB_FIELDS = (
     "work_arrangements",
     "work_types",
     "salary_label",
-    "pay_period",
     "position",
     "job_description",
     "nzbn",
     "trading_name",
     "listed_at",
 )
+
+
+async def drafts_to_enrich(
+    session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str
+) -> tuple[list[tuple[str, dict[str, Any]]], int]:
+    """The drafts waiting for enrichment, and how many are out of retries."""
+    own = (JobDraft.category_id == category_id, JobDraft.source == source)
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(JobDraft.external_id, JobDraft.raw_payload)
+            .where(
+                *own,
+                or_(
+                    JobDraft.status == "pending",
+                    (JobDraft.status == "failed") & (JobDraft.attempts < MAX_ENRICH_ATTEMPTS),
+                ),
+            )
+            .order_by(JobDraft.first_seen_at)
+        )
+        exhausted = await session.scalar(
+            select(func.count()).where(
+                *own, JobDraft.status == "failed", JobDraft.attempts >= MAX_ENRICH_ATTEMPTS
+            )
+        )
+    return [(external_id, payload) for external_id, payload in rows], exhausted or 0
 
 
 async def save_outcome(
@@ -89,7 +138,7 @@ async def save_outcome(
     enriched_data: dict[str, Any] | None = None,
     immigration_result: dict[str, Any] | None = None,
     error: ErrorCode | None = None,
-    source: str = "seek",
+    source: str,
 ) -> None:
     async with session_factory() as session, session.begin():
         await session.execute(
@@ -189,6 +238,82 @@ def _promotion_events(
 
 def _json_value(value: Any) -> Any:
     return value.isoformat() if isinstance(value, datetime) else value
+
+
+async def reconcile_active_jobs(
+    session_factory: async_sessionmaker[AsyncSession],
+    category_id: UUID,
+    scan_started_at: datetime,
+    source: str,
+) -> None:
+    """Open/close this source's jobs by whether the scan saw them; other sources are untouched.
+
+    An ad that failed the employer check counts as not seen. Only an eligible ad reopens a job
+    here: one waiting to be checked again reopens when it is promoted.
+    """
+    seen_ids = select(JobDraft.external_id).where(
+        JobDraft.category_id == category_id,
+        JobDraft.source == source,
+        JobDraft.last_seen_at >= scan_started_at,
+        JobDraft.status != "ineligible",
+    )
+    eligible_ids = seen_ids.where(JobDraft.status == "eligible")
+    async with session_factory() as session, session.begin():
+        # A draft still waiting to be enriched whose ad has gone must not surface as a new job.
+        await session.execute(
+            update(JobDraft)
+            .where(
+                JobDraft.category_id == category_id,
+                JobDraft.source == source,
+                JobDraft.status.in_(["pending", "failed"]),
+                JobDraft.last_seen_at < scan_started_at,
+            )
+            .values(status="delisted")
+        )
+        reopened = await session.scalars(
+            update(Job)
+            .where(
+                Job.category_id == category_id,
+                Job.source == source,
+                Job.external_id.in_(eligible_ids),
+                Job.is_active.is_(False),
+            )
+            .values(is_active=True, last_seen_at=func.now(), updated_at=func.now())
+            .returning(Job.id)
+        )
+        reopened_ids = list(reopened)
+        await session.execute(
+            update(Job)
+            .where(
+                Job.category_id == category_id,
+                Job.source == source,
+                Job.external_id.in_(seen_ids),
+                Job.is_active.is_(True),
+            )
+            .values(last_seen_at=func.now(), updated_at=func.now())
+        )
+        closed = await session.scalars(
+            update(Job)
+            .where(
+                Job.category_id == category_id,
+                Job.source == source,
+                Job.external_id.not_in(seen_ids),
+                Job.is_active.is_(True),
+            )
+            .values(is_active=False, updated_at=func.now())
+            .returning(Job.id)
+        )
+        closed_ids = list(closed)
+        session.add_all(
+            [
+                JobEvent(job_id=job_id, category_id=category_id, event_type=event_type)
+                for event_type, job_ids in (
+                    (JobEventType.REOPENED, reopened_ids),
+                    (JobEventType.CLOSED, closed_ids),
+                )
+                for job_id in job_ids
+            ]
+        )
 
 
 async def get_enabled_category(

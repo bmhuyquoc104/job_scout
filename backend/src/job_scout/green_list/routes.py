@@ -4,11 +4,8 @@ A job title ("Senior Software Engineer") rarely equals an official role name ("S
 so roles are matched on their distinctive words: seniority and very common words are ignored.
 """
 
-import re
-
 from job_scout.green_list.models import GreenListRole
-from job_scout.green_list.parsing import SALARY_THRESHOLD
-from job_scout.jobs.titles import LEVEL_WORDS, singular
+from job_scout.jobs.titles import LEVEL_WORDS, singular, title_words
 
 MAX_PER_COUNTRY = 8
 MAX_SUBSET_WORDS = 5  # a longer role name is a sentence, not a name a title can sit inside
@@ -20,7 +17,7 @@ _GENERIC = LEVEL_WORDS | set(
 
 
 def distinctive_words(text: str) -> set[str]:
-    words = {singular(w) for w in re.findall(r"[a-z0-9]+", text.lower())}
+    words = {singular(w) for w in title_words(text)}
     return (words - _GENERIC) or words
 
 
@@ -28,13 +25,12 @@ def matching_roles(title: str, roles: list[GreenListRole]) -> list[GreenListRole
     """Roles sharing at least half their distinctive words with the title, or containing all of
     the title's, best first.
 
-    Salary-threshold roles (Germany) are rules for every job, so they always match.
+    Pay rules (salary thresholds) are not occupations, so they never match.
     """
     wanted = distinctive_words(title)
     scored: list[tuple[float, GreenListRole]] = []
     for role in roles:
-        if role.industry.startswith(SALARY_THRESHOLD):
-            scored.append((2.0, role))
+        if role.is_pay_rule:
             continue
         own = distinctive_words(role.title)
         score = len(own & wanted) / len(own) if own else 0

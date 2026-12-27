@@ -65,9 +65,7 @@ async def fetch_search_page(
     return payload
 
 
-async def fetch_description(
-    http: AsyncSession, external_id: str, country: str = "NZ"
-) -> str | None:
+async def fetch_description(http: AsyncSession, external_id: str, country: str) -> str | None:
     """Plain-text description, or None when SEEK has no content for the job (taken down)."""
     response = await http_client.request(
         http,
@@ -79,6 +77,14 @@ async def fetch_description(
     payload: Any = response.json()
     job = ((payload.get("data") or {}).get("jobDetails") or {}).get("job") or {}
     return html_description(str(job.get("content") or "")) or None
+
+
+# Per-request noise (tracking token, A/B tags, "3d ago" text).
+_NOISE = frozenset({"tracking", "solMetadata", "listingDateDisplay"})
+
+
+def stable_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in payload.items() if key not in _NOISE}
 
 
 async def listing(category: Category) -> AsyncIterator[Page]:
@@ -94,7 +100,7 @@ async def listing(category: Category) -> AsyncIterator[Page]:
                 key = draft_key(payload)
                 if key not in seen:
                     seen.add(key)
-                    rows.append((key, payload))
+                    rows.append((key, stable_payload(payload)))
                     title = normalize_text(str(payload.get("title") or key))
                     logger.info("Discovered listing %d (%s): %s", len(seen), key, title)
             if not rows:

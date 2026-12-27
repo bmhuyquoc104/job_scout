@@ -1,11 +1,12 @@
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from job_scout.categories.models import Category
@@ -71,6 +72,7 @@ async def match_client(async_test_database_url: str) -> AsyncIterator[AsyncClien
         )
         au = await session.scalar(select(Category).where(Category.slug == "ict-au"))
         assert au is not None
+        au.enabled = True  # seeded disabled; only enabled categories have open jobs
         session.add(
             Job(
                 category_id=au.id,
@@ -274,34 +276,6 @@ def test_analyze_job_reads_skills_years_and_visa_once() -> None:
     }
 
 
-def test_limit_and_visa_only_keep_the_best_matching_jobs() -> None:
-    jobs = [
-        job("Python Developer", "Python FastAPI"),
-        job("Python Engineer", "Python. Visa sponsorship"),
-        job("Python Analyst", "Python. Work visa support"),
-    ]
-    cv = {"python", "fastapi"}
-
-    assert len(rank_jobs(cv, jobs, None, limit=2)) == 2
-    sponsored = rank_jobs(cv, jobs, None, visa_only=True)
-    assert [m.position for m in sponsored] == ["Python Engineer", "Python Analyst"]
-    assert [m.position for m in rank_jobs(cv, jobs, None, limit=1, visa_only=True)] == [
-        "Python Engineer"
-    ]
-
-
-async def test_matches_api_accepts_limit_and_visa_only(match_client: AsyncClient) -> None:
-    response = await match_client.post(
-        "/api/matches", json={"skills": ["python", "fastapi"], "limit": 2}
-    )
-    none = await match_client.post(
-        "/api/matches", json={"skills": ["python", "fastapi"], "visa_only": True}
-    )
-
-    assert len(response.json()) == 2
-    assert none.json() == []  # no fixture job offers sponsorship
-
-
 def test_a_match_lists_the_cv_skills_the_job_asks_for() -> None:
     match = rank_jobs({"python", "docker", "react"}, [job("Dev", "Python FastAPI Docker")])[0]
 
@@ -399,3 +373,15 @@ def test_dutch_ads_that_only_mention_a_permit_or_refuse_are_not_offers() -> None
     ]
     for ad in not_offers:
         assert not analyze_job("Software Engineer", ad)["visa_sponsor"], ad
+
+
+async def test_a_disabled_category_has_no_open_jobs_to_match(
+    match_client: AsyncClient, async_test_database_url: str
+) -> None:
+    opener = asynccontextmanager(app.dependency_overrides[get_session])
+    async with opener() as session:
+        await session.execute(update(Category).where(Category.slug == "ict").values(enabled=False))
+
+        response = await match_client.post("/api/matches", json={"skills": ["python"]})
+
+    assert response.json() == []

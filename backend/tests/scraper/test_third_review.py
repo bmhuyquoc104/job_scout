@@ -4,7 +4,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from job_scout.core.errors import AppError
+from job_scout.core.errors import AppError, SourceRequestError
 from job_scout.scraper import iamexpat, runner
 from job_scout.scraper.summary import ScrapeSummary
 
@@ -29,7 +29,7 @@ async def test_a_full_run_fails_when_every_attempted_listing_failed(
     monkeypatch.setattr(runner, "reconcile_active_jobs", reconcile)
     monkeypatch.setattr(runner, "enrich", enrich)
 
-    summary = await runner.run(factory, category_id)
+    summary = await runner.run(factory, category_id, source="seek")
 
     assert summary.fetched == 200
     assert summary.systemic_failure
@@ -45,7 +45,7 @@ async def test_iamexpat_fails_when_no_job_on_the_first_page_can_be_read(
         return None
 
     def unreadable(*_: object) -> None:
-        raise AppError(iamexpat.ErrorCode.SCRAPE_SOURCE_ERROR, "no posting")
+        raise SourceRequestError("gone", 404)
 
     monkeypatch.setattr(iamexpat.http_client, "request", request)
     monkeypatch.setattr(iamexpat.asyncio, "sleep", no_sleep)

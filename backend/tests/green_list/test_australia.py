@@ -86,7 +86,7 @@ def test_a_page_without_occupation_data_is_refused_not_read_as_empty() -> None:
 
 
 async def test_each_country_keeps_its_own_roles_and_baseline(green_db: Factory) -> None:
-    await apply_sync(green_db, [parse_record(inz_record("1", "Nurse", TIER_1))])
+    await apply_sync(green_db, [parse_record(inz_record("1", "Nurse", TIER_1))], country="NZ")
 
     summary = await apply_sync(green_db, au_roles(home_affairs_record()), "AU")
 
@@ -99,7 +99,7 @@ async def test_each_country_keeps_its_own_roles_and_baseline(green_db: Factory) 
 async def test_the_api_returns_only_the_chosen_countrys_list(
     green_api: AsyncClient, green_db: Factory
 ) -> None:
-    await apply_sync(green_db, [parse_record(inz_record("1", "Nurse", TIER_1))])
+    await apply_sync(green_db, [parse_record(inz_record("1", "Nurse", TIER_1))], country="NZ")
     await apply_sync(
         green_db,
         au_roles(

@@ -26,7 +26,7 @@ def test_only_it_jobs_are_kept_by_tag_or_title() -> None:
         job("d", "Nurse", ["Healthcare"]),
     ]
 
-    assert [j["id"] for j in arbeitnow.it_jobs(page)] == ["a", "c"]
+    assert [j["id"] for j in arbeitnow.it_jobs(page, country="DE")] == ["a", "c"]
 
 
 def test_jobs_outside_germany_are_dropped() -> None:
@@ -47,13 +47,13 @@ def test_jobs_outside_germany_are_dropped() -> None:
         at("multi", "UK, Netherlands, Spain, or Belgium"),
     ]
 
-    kept = [j["id"] for j in arbeitnow.it_jobs(page)]
+    kept = [j["id"] for j in arbeitnow.it_jobs(page, country="DE")]
 
     assert kept == ["de1", "de2", "de3", "de4", "de5"]
 
 
 def test_a_listing_is_normalised_from_the_api_job() -> None:
-    payload = arbeitnow.it_jobs([job("a", "Backend Developer", [])])[0]
+    payload = arbeitnow.it_jobs([job("a", "Backend Developer", [])], country="DE")[0]
 
     listing = arbeitnow.normalize_listing(payload)
 

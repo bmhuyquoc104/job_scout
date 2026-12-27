@@ -24,7 +24,6 @@ def make_job(category_id: UUID, external_id: str, position: str = "Old role") ->
         work_arrangements=["On-site"],
         work_types=["Full time"],
         salary_label="$80,000 per year",
-        pay_period="Year",
         position=position,
         job_description="Old description",
         url=f"https://www.seek.co.nz/job/{external_id}",
@@ -75,7 +74,7 @@ async def scrape_one(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    await runner.run(factory, category_id)
+    await runner.run(factory, category_id, source="seek")
 
     async with factory() as session:
         draft = await session.scalar(select(JobDraft).where(JobDraft.external_id == listing["id"]))

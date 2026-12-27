@@ -3,14 +3,15 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from job_scout.scraper.discovery import discover, reconcile_active_jobs
+from job_scout.scraper.discovery import discover
 from job_scout.scraper.enrichment import enrich
+from job_scout.scraper.lifecycle import reconcile_active_jobs
 from job_scout.scraper.models import JobDraft
 from job_scout.scraper.summary import ScrapeSummary
 
 
 async def run(
-    session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str = "seek"
+    session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str
 ) -> ScrapeSummary:
     discovery = await discover(session_factory, category_id, source)
     await reconcile_active_jobs(session_factory, category_id, discovery.scan_started_at, source)

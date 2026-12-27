@@ -122,6 +122,7 @@ class JobFacets(BaseModel):
 
     arrangements: list[str]
     work_types: list[str]
+    sources: list[JobSource]
 
 
 class TrendPoint(BaseModel):

@@ -21,7 +21,6 @@ from job_scout.scraper import http_client
 from job_scout.scraper.normalization import (
     NormalizedListing,
     Page,
-    get_pay_period,
     html_description,
 )
 
@@ -38,6 +37,7 @@ _SLUGS = {
     "AU": re.compile(r'href="(?:https://employmenthero\.com)?/jobs/position/([^"#?/]+)'),
 }
 _BOARD_PATHS = {"NZ": "/nz/jobs/", "AU": "/jobs/"}
+COUNTRIES_COVERED = tuple(_BOARD_PATHS)
 _JSON_LD = re.compile(r"application/ld\+json[^>]*>(.*?)</script>", re.DOTALL)
 _WORK_TYPES = {
     "FULL_TIME": "Full time",
@@ -57,14 +57,12 @@ async def _get(http: httpx.AsyncClient, url: str, params: dict[str, str] | None 
     return (await http_client.request(http, "GET", url, params=params)).text
 
 
-async def fetch_list_page(
-    http: httpx.AsyncClient, sector_id: int, page: int, country: str = "NZ"
-) -> str:
+async def fetch_list_page(http: httpx.AsyncClient, sector_id: int, page: int, country: str) -> str:
     params = {"country_code": country, "job_sector_ids": str(sector_id), "page": str(page)}
     return await _get(http, f"{BASE_URL}{_BOARD_PATHS[country]}", params)
 
 
-async def fetch_job_page(http: httpx.AsyncClient, slug: str, country: str = "NZ") -> str | None:
+async def fetch_job_page(http: httpx.AsyncClient, slug: str, country: str) -> str | None:
     """The job page, or None if it 404s (taken down since it was listed)."""
     try:
         return await _get(http, job_url(slug, country))
@@ -74,15 +72,15 @@ async def fetch_job_page(http: httpx.AsyncClient, slug: str, country: str = "NZ"
         raise
 
 
-def job_url(slug: str, country: str = "NZ") -> str:
+def job_url(slug: str, country: str) -> str:
     return f"{BASE_URL}{_BOARD_PATHS[country]}position/{slug}/"
 
 
-def parse_job_slugs(page_html: str, country: str = "NZ") -> list[str]:
+def parse_job_slugs(page_html: str, country: str) -> list[str]:
     return list(dict.fromkeys(_SLUGS[country].findall(page_html)))
 
 
-def parse_job_posting(page_html: str, slug: str, country: str = "NZ") -> dict[str, Any]:
+def parse_job_posting(page_html: str, slug: str, country: str) -> dict[str, Any]:
     """The page's JobPosting, plus our `id` (the URL slug) and `url`."""
     for block in _JSON_LD.findall(page_html):
         try:
@@ -131,7 +129,6 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
         work_arrangements=["Remote"] if payload.get("jobLocationType") == "TELECOMMUTE" else [],
         work_types=[_WORK_TYPES[kind] for kind in employment if kind in _WORK_TYPES],
         salary_label=salary_label,
-        pay_period=get_pay_period(salary_label),
         url=str(payload.get("url") or ""),
     )
 
@@ -161,7 +158,8 @@ async def listing(category: Category) -> AsyncIterator[Page]:
                     broken += 1
                     if exc.status != 500 or broken > MAX_BROKEN_PAGES:
                         raise
-                    logger.warning("Skipping Employment Hero job %s: %s", slug, exc)
+                    logger.warning("Unreadable Employment Hero job %s: %s", slug, exc)
+                    rows.append((slug, None))
                     continue
                 if job_html is None:
                     logger.info("Employment Hero job %s is gone; skipping", slug)

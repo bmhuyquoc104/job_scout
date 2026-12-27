@@ -127,7 +127,9 @@ export default function JobComparisonCharts({ title }: { title: string }) {
     label: sourceLabel(id),
     value: 0,
     color: chartColors.sourcePalette[index % chartColors.sourcePalette.length],
-  }));
+  }))
+    // Keeps each source's colour, and drops the ones no country has.
+    .filter((category) => countries.some((item) => item.by_source[category.key]));
   const sourceRows: StackedRow[] = countries.map((item) => ({
     key: item.country,
     label: item.country_name,

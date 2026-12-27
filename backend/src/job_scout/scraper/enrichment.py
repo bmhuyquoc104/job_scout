@@ -1,27 +1,26 @@
 import asyncio
-import contextlib
 import logging
 from typing import Any
 from uuid import UUID
 
 from curl_cffi.requests import AsyncSession as HttpSession
-from playwright.async_api import Browser, Page, async_playwright
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from job_scout.core.countries import COUNTRIES
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.scraper import http_client, immigration_client, ind_register
-from job_scout.scraper.immigration_client import extract_immigration_fields
-from job_scout.scraper.models import JobDraft
+from job_scout.scraper import http_client
+from job_scout.scraper.employer_check import Check, CheckLost, employer_check
+from job_scout.scraper.lifecycle import (
+    MAX_ENRICH_ATTEMPTS,
+    drafts_to_enrich,
+    get_enabled_category,
+    save_outcome,
+)
 from job_scout.scraper.normalization import normalize_text
-from job_scout.scraper.persistence import get_enabled_category, save_outcome
 from job_scout.scraper.sources import SOURCES
 from job_scout.scraper.summary import ScrapeSummary
 
 logger = logging.getLogger(__name__)
-MAX_ENRICH_ATTEMPTS = 3  # failed drafts are retried this many times, then left for a payload change
 
 
 async def _full_description(
@@ -47,14 +46,12 @@ async def process_listing(
     category_id: UUID,
     external_id: str,
     payload: dict[str, Any],
-    immigration_page: Page | None,
-    accreditation_cache: dict[str, dict[str, Any]],
-    source: str = "seek",
-    full_http: HttpSession | None = None,
-    country: str = "NZ",
-    recognised_sponsors: set[str] | None = None,
+    check: Check,
+    source: str,
+    full_http: HttpSession | None,
+    country: str,
 ) -> str:
-    """Enrich one draft. `immigration_page` is None for a country with no employer check."""
+    """Enrich one draft. `check` is the country's employer check."""
     spec = SOURCES[source]
     if payload.get("id") is None or str(payload.get("id")) == "":
         await save_outcome(
@@ -68,25 +65,13 @@ async def process_listing(
         return "failed"
 
     immigration_result: dict[str, Any] | None = None
-    crashed = False
     try:
         listing = spec.normalize(payload, country)
-        if immigration_page is None:
-            eligible = True
-        else:
-            company_key = normalize_text(listing.company_name).casefold()
-            immigration_result = accreditation_cache.get(company_key)
-            if immigration_result is None:
-                immigration_result = await immigration_client.check_accreditation(
-                    immigration_page, listing.company_name
-                )
-                accreditation_cache[company_key] = immigration_result
-            eligible = immigration_client.is_accredited(immigration_result)
+        verdict = await check(listing.company_name)
+        immigration_result, eligible = verdict.result, verdict.eligible
         description = ""
-        fields = {"nzbn": "", "trading_name": ""}
+        fields = verdict.job_fields()
         if eligible:
-            if immigration_result is not None:
-                fields = extract_immigration_fields(immigration_result)
             description = spec.describe(payload)
             if full_http is not None:
                 description = (
@@ -94,25 +79,24 @@ async def process_listing(
                 )
             if not description:
                 raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "Listing has no description")
-            if recognised_sponsors and ind_register.is_recognised_sponsor(
-                listing.company_name, recognised_sponsors
-            ):
-                description = f"{description}\n\n{ind_register.NOTE}"
+            if verdict.note:
+                description = f"{description}\n\n{verdict.note}"
         enriched_data = {
             **listing.model_dump(mode="json"),
             "job_description": description,
             **fields,
         }
+    except CheckLost:
+        raise  # not this listing's fault: it keeps its retries
     except AppError as exc:
         logger.error("Failed to enrich %s listing %s: %s", source, external_id, exc)
         error = exc.code
     except ValidationError:
         logger.exception("Malformed %s listing %s", source, external_id)
         error = ErrorCode.SCRAPE_SOURCE_ERROR
-    except Exception as exc:
+    except Exception:
         logger.exception("Failed to enrich %s listing %s", source, external_id)
         error = ErrorCode.INTERNAL_ERROR
-        crashed = "page crashed" in f"{exc} {exc.__cause__}".lower()
     else:
         error = None
 
@@ -126,7 +110,7 @@ async def process_listing(
             error=error,
             source=source,
         )
-        return "page_crashed" if crashed else "failed"
+        return "failed"
 
     await save_outcome(
         session_factory,
@@ -141,33 +125,11 @@ async def process_listing(
 
 
 async def enrich(
-    session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str = "seek"
+    session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str
 ) -> ScrapeSummary:
     category = await get_enabled_category(session_factory, category_id)
     summary = ScrapeSummary(category_id=category_id)
-    async with session_factory() as session:
-        drafts = (
-            await session.execute(
-                select(JobDraft.external_id, JobDraft.raw_payload)
-                .where(
-                    JobDraft.category_id == category_id,
-                    JobDraft.source == source,
-                    or_(
-                        JobDraft.status == "pending",
-                        (JobDraft.status == "failed") & (JobDraft.attempts < MAX_ENRICH_ATTEMPTS),
-                    ),
-                )
-                .order_by(JobDraft.first_seen_at)
-            )
-        ).all()
-        exhausted = await session.scalar(
-            select(func.count()).where(
-                JobDraft.category_id == category_id,
-                JobDraft.source == source,
-                JobDraft.status == "failed",
-                JobDraft.attempts >= MAX_ENRICH_ATTEMPTS,
-            )
-        )
+    drafts, exhausted = await drafts_to_enrich(session_factory, category_id, source)
     if exhausted:
         logger.warning(
             "%d draft(s) for %s failed %d times; not retried until the source changes them",
@@ -181,16 +143,8 @@ async def enrich(
 
     logger.info("Starting enrichment for %s: %d pending draft(s)", category.slug, len(drafts))
     full_http = http_client.client() if SOURCES[source].full_description else None
-    accreditation_cache: dict[str, dict[str, Any]] = {}
-    recognised_sponsors: set[str] | None = None
-    if category.country == "NL":
-        try:
-            recognised_sponsors = await ind_register.fetch_register()
-        except AppError as exc:  # a missing note never fails a job
-            logger.warning("IND register unavailable; Dutch jobs get no sponsor note: %s", exc)
 
-    async def process_all(browser: Browser | None) -> None:
-        immigration_page = await browser.new_page() if browser else None
+    async def process_all(check: Check) -> None:
         for external_id, payload in drafts:
             summary.fetched += 1
             summary.attempted += 1
@@ -206,12 +160,10 @@ async def enrich(
                 category_id,
                 external_id,
                 payload,
-                immigration_page,
-                accreditation_cache,
+                check,
                 source,
                 full_http,
                 category.country,
-                recognised_sponsors,
             )
             if outcome == "eligible":
                 summary.eligible += 1
@@ -219,12 +171,6 @@ async def enrich(
                 summary.ineligible += 1
             else:
                 summary.failed += 1
-            if outcome == "page_crashed" and browser:
-                # A crashed Chromium page fails every later lookup; start a fresh one.
-                logger.warning("Browser page crashed; opening a new one")
-                with contextlib.suppress(Exception):  # the dead page may refuse to close
-                    await immigration_page.close()
-                immigration_page = await browser.new_page()
             logger.info(
                 "Finished listing %d/%d (%s): %s",
                 summary.fetched,
@@ -235,15 +181,8 @@ async def enrich(
             await asyncio.sleep(2)
 
     try:
-        if COUNTRIES[category.country].employer_check:
-            async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch(headless=True)
-                try:
-                    await process_all(browser)
-                finally:
-                    await browser.close()
-        else:
-            await process_all(None)
+        async with employer_check(category.country) as check:
+            await process_all(check)
     except AppError:
         raise
     except Exception as exc:

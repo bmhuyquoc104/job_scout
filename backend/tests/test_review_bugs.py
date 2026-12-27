@@ -7,9 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from job_scout.categories.models import Category
 from job_scout.jobs import compare
 from job_scout.jobs.models import Job
-from job_scout.scraper.discovery import reconcile_active_jobs
+from job_scout.scraper.lifecycle import reconcile_active_jobs, save_drafts
 from job_scout.scraper.models import JobDraft
-from job_scout.scraper.persistence import save_drafts
 from tests.scraper.helpers import make_job
 
 Factory = async_sessionmaker[AsyncSession]
@@ -52,7 +51,7 @@ async def test_a_draft_that_left_the_board_is_not_retried_until_it_returns(
     scrape_db: tuple[Factory, object],
 ) -> None:
     factory, category_id = scrape_db
-    await save_drafts(factory, category_id, [("gone", {"id": "gone"})])
+    await save_drafts(factory, category_id, [("gone", {"id": "gone"})], source="seek")
     async with factory() as session, session.begin():
         await session.execute(update(JobDraft).values(status="failed", attempts=1))
         scan_started_at = await session.scalar(select(func.clock_timestamp()))
@@ -64,7 +63,7 @@ async def test_a_draft_that_left_the_board_is_not_retried_until_it_returns(
     await reconcile_active_jobs(factory, category_id, scan_started_at, "seek")
     assert await status() == "delisted"
 
-    await save_drafts(factory, category_id, [("gone", {"id": "gone"})])
+    await save_drafts(factory, category_id, [("gone", {"id": "gone"})], source="seek")
     assert await status() == "pending"
     async with factory() as session:
         assert (await session.scalars(select(Job))).all() == []

@@ -18,7 +18,7 @@ from curl_cffi.requests import AsyncSession
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.green_list.parsing import html_to_text
 from job_scout.scraper import http_client
-from job_scout.scraper.normalization import NormalizedListing, get_pay_period
+from job_scout.scraper.normalization import NormalizedListing
 
 logger = logging.getLogger(__name__)
 COUNTRIES_COVERED = ("CA",)
@@ -71,7 +71,7 @@ def parse_description(page: str) -> str:
     return html_to_text(html.unescape(match.group(1))) if match else ""
 
 
-def client(country: str = "CA") -> AsyncSession:
+def client(country: str) -> AsyncSession:
     if country != "CA":
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "Job Bank only covers Canada")
     # Detail pages are slow. HTTP/1.1: over HTTP/2 the server resets streams (FLOW_CONTROL_ERROR).
@@ -92,7 +92,7 @@ async def _add_description(
 
 
 async def pages(
-    http: AsyncSession, country: str = "CA", known: dict[str, str] | None = None
+    http: AsyncSession, country: str, known: dict[str, str] | None = None
 ) -> AsyncIterator[list[dict[str, Any]]]:
     """Every search page is read (reconcile needs the full list); `known` maps job id to the
     description already saved, so only new jobs cost a detail-page request."""
@@ -134,7 +134,6 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
         work_arrangements=[],
         work_types=[],
         salary_label=salary_label,
-        pay_period=get_pay_period(salary_label),
         url=str(payload.get("url") or ""),
     )
 

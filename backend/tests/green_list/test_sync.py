@@ -29,7 +29,7 @@ async def events(factory: Factory) -> list[tuple[str, str, dict | None]]:
 
 
 async def test_the_first_sync_is_a_baseline_without_events(green_db: Factory) -> None:
-    summary = await apply_sync(green_db, roles(*BASE))
+    summary = await apply_sync(green_db, roles(*BASE), country="NZ")
 
     assert (summary.baseline, summary.created) == (True, 3)
     async with green_db() as session:
@@ -39,9 +39,9 @@ async def test_the_first_sync_is_a_baseline_without_events(green_db: Factory) ->
 
 
 async def test_syncing_unchanged_data_records_nothing(green_db: Factory) -> None:
-    await apply_sync(green_db, roles(*BASE))
+    await apply_sync(green_db, roles(*BASE), country="NZ")
 
-    summary = await apply_sync(green_db, roles(*BASE))
+    summary = await apply_sync(green_db, roles(*BASE), country="NZ")
 
     assert (summary.baseline, summary.created, summary.tier_changed, summary.removed) == (
         False,
@@ -53,11 +53,12 @@ async def test_syncing_unchanged_data_records_nothing(green_db: Factory) -> None
 
 
 async def test_a_tier_change_is_recorded_with_old_and_new_tier(green_db: Factory) -> None:
-    await apply_sync(green_db, roles(*BASE))
+    await apply_sync(green_db, roles(*BASE), country="NZ")
 
     summary = await apply_sync(
         green_db,
         roles(("1", "Software Engineer", TIER_2), ("2", "Nurse", TIER_1), ("3", "Welder", TIER_2)),
+        country="NZ",
     )
 
     assert summary.tier_changed == 1
@@ -70,13 +71,14 @@ async def test_a_tier_change_is_recorded_with_old_and_new_tier(green_db: Factory
 
 
 async def test_new_removed_and_restored_roles_are_recorded(green_db: Factory) -> None:
-    await apply_sync(green_db, roles(*BASE))
+    await apply_sync(green_db, roles(*BASE), country="NZ")
 
     await apply_sync(
         green_db,
         roles(("1", "Software Engineer", TIER_1), ("2", "Nurse", TIER_1), ("4", "Plumber", TIER_2)),
+        country="NZ",
     )
-    await apply_sync(green_db, roles(*BASE, ("4", "Plumber", TIER_2)))
+    await apply_sync(green_db, roles(*BASE, ("4", "Plumber", TIER_2)), country="NZ")
 
     assert await events(green_db) == [
         ("Plumber", "new", None),
@@ -91,9 +93,11 @@ async def test_new_removed_and_restored_roles_are_recorded(green_db: Factory) ->
 
 
 async def test_a_removed_role_stays_in_the_table_as_inactive(green_db: Factory) -> None:
-    await apply_sync(green_db, roles(*BASE))
+    await apply_sync(green_db, roles(*BASE), country="NZ")
 
-    await apply_sync(green_db, roles(("1", "Software Engineer", TIER_1), ("2", "Nurse", TIER_1)))
+    await apply_sync(
+        green_db, roles(("1", "Software Engineer", TIER_1), ("2", "Nurse", TIER_1)), country="NZ"
+    )
 
     async with green_db() as session:
         welder = await session.scalar(select(GreenListRole).where(GreenListRole.record_id == "3"))
@@ -101,11 +105,11 @@ async def test_a_removed_role_stays_in_the_table_as_inactive(green_db: Factory) 
 
 
 async def test_an_empty_or_collapsed_list_never_removes_anything(green_db: Factory) -> None:
-    await apply_sync(green_db, roles(*BASE))
+    await apply_sync(green_db, roles(*BASE), country="NZ")
 
     for bad in ([], roles(("1", "Software Engineer", TIER_1))):  # nothing / far fewer than before
         with pytest.raises(AppError) as error:
-            await apply_sync(green_db, bad)
+            await apply_sync(green_db, bad, country="NZ")
         assert error.value.code is ErrorCode.SCRAPE_SOURCE_ERROR
 
     assert await events(green_db) == []
@@ -115,4 +119,4 @@ async def test_an_empty_or_collapsed_list_never_removes_anything(green_db: Facto
 
 async def test_the_same_record_twice_in_one_response_is_refused(green_db: Factory) -> None:
     with pytest.raises(AppError):
-        await apply_sync(green_db, roles(("1", "A", TIER_1), ("1", "B", TIER_1)))
+        await apply_sync(green_db, roles(("1", "A", TIER_1), ("1", "B", TIER_1)), country="NZ")

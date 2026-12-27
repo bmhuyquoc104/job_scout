@@ -62,8 +62,19 @@ function CountryCard({ routes }: { routes: CountryRoutes }) {
         </Stack>
       ) : (
         <Typography variant="body2" color="text.secondary" sx={{ my: 1.25 }}>
-          Not on this country&apos;s priority list.
+          {routes.salary_only
+            ? "No priority list: salary thresholds apply."
+            : "Not on this country\u2019s priority list."}
         </Typography>
+      )}
+      {routes.pay_rules.length > 0 && (
+        <Box component="ul" sx={{ mt: 0, mb: 1.25, pl: 2.5 }}>
+          {routes.pay_rules.map((rule) => (
+            <Typography key={rule.title} component="li" variant="body2">
+              {rule.title}: {rule.amount}. {rule.requirements}
+            </Typography>
+          ))}
+        </Box>
       )}
       <Typography variant="overline" color="text.secondary">
         Routes for any job
