@@ -120,6 +120,7 @@ async def test_reconcile_records_closed_once_and_reopened_for_returning_jobs(
                 category_id=category_id,
                 external_id=external_id,
                 raw_payload=source_listing(external_id),
+                status="eligible",
                 last_seen_at=datetime(2026, 11, 1, 0, 0, 1, tzinfo=UTC),
             )
             for external_id in ("ev-returned", "ev-still")

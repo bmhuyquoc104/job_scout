@@ -59,6 +59,8 @@ def parse_csol_docx(content: bytes) -> list[RoleRecord]:
             if title.endswith(":"):
                 continue  # a heading for the lines below it
             record_id = f"{soc4}-{re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')}"[:32]
+            if record_id in roles and roles[record_id].raw["employment"] != title:
+                raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Two occupations share {record_id}")
             roles[record_id] = RoleRecord(
                 record_id=record_id,
                 title=title if len(title) <= MAX_TITLE else title[: MAX_TITLE - 1] + "…",

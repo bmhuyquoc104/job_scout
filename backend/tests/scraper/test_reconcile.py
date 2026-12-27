@@ -10,8 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_scout.categories.models import Category
-from job_scout.jobs.models import Job
-from job_scout.scraper import discovery, runner, seek_client
+from job_scout.jobs.models import Job, JobEvent, JobEventType
+from job_scout.scraper import discovery, persistence, runner, seek_client
 from job_scout.scraper.models import JobDraft
 from tests.scraper.helpers import make_job, source_listing
 
@@ -35,6 +35,7 @@ async def test_reconcile_reactivates_seen_jobs_and_inactivates_absent_jobs(
                     category_id=category_id,
                     external_id="seen-again",
                     raw_payload=source_listing("seen-again"),
+                    status="eligible",
                     last_seen_at=scan_started_at + timedelta(seconds=1),
                 ),
                 JobDraft(
@@ -86,3 +87,61 @@ async def test_empty_complete_scrape_marks_jobs_inactive_without_deleting_them(
         assert [job.external_id for job in jobs] == ["old-1", "old-2"]
         assert all(not job.is_active for job in jobs)
     assert summary.fetched == 0
+
+
+async def test_reconcile_closes_ineligible_jobs_and_keeps_them_closed(
+    scrape_db: tuple[async_sessionmaker[AsyncSession], UUID],
+) -> None:
+    factory, category_id = scrape_db
+    scan_started_at = datetime(2026, 11, 1, tzinfo=UTC)
+    # external_id: (job is open before the run, draft status)
+    cases = {
+        "lost-accreditation": (True, "ineligible"),
+        "stays-closed": (False, "ineligible"),
+        "awaiting-check": (False, "pending"),
+        "check-failed": (False, "failed"),
+        "being-rechecked": (True, "pending"),
+    }
+    async with factory() as session:
+        for external_id, (is_open, status) in cases.items():
+            job = make_job(category_id, external_id)
+            job.is_active = is_open
+            draft = JobDraft(
+                category_id=category_id,
+                external_id=external_id,
+                raw_payload=source_listing(external_id),
+                status=status,
+                last_seen_at=datetime(2026, 11, 2, tzinfo=UTC),
+            )
+            session.add_all([job, draft])
+        await session.commit()
+
+    await discovery.reconcile_active_jobs(factory, category_id, scan_started_at)
+
+    async with factory() as session:
+        active = {job.external_id: job.is_active for job in await session.scalars(select(Job))}
+    assert active == {
+        "lost-accreditation": False,
+        "stays-closed": False,
+        "awaiting-check": False,
+        "check-failed": False,
+        "being-rechecked": True,
+    }
+
+
+async def test_a_job_closes_as_soon_as_its_ad_is_found_ineligible(
+    scrape_db: tuple[async_sessionmaker[AsyncSession], UUID],
+) -> None:
+    factory, category_id = scrape_db
+    async with factory() as session:
+        session.add(make_job(category_id, "rechecked"))
+        await session.commit()
+
+    for _ in range(2):  # a repeat result must not record a second closing
+        await persistence.save_outcome(factory, category_id, "rechecked", status="ineligible")
+
+    async with factory() as session:
+        job = await session.scalar(select(Job))
+        events = list(await session.scalars(select(JobEvent.event_type)))
+    assert job is not None and job.is_active is False
+    assert events == [JobEventType.CLOSED]

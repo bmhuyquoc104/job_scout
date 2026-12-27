@@ -105,7 +105,7 @@ async def test_enrichment_retries_failed_drafts_but_skips_completed_drafts(
     assert (summary.fetched, summary.ineligible) == (1, 1)
 
 
-async def test_non_accredited_result_preserves_existing_clean_job(
+async def test_non_accredited_result_closes_existing_job_but_keeps_its_content(
     scrape_db: tuple[async_sessionmaker[AsyncSession], UUID],
     fake_browser: None,
     monkeypatch: pytest.MonkeyPatch,
@@ -143,7 +143,7 @@ async def test_non_accredited_result_preserves_existing_clean_job(
         assert job is not None and draft is not None
         assert job.position == "Existing job"
         assert job.job_description == "Old description"
-        assert job.is_active is True
+        assert job.is_active is False
         assert draft.status == "ineligible"
     assert (summary.ineligible, summary.eligible) == (1, 0)
 

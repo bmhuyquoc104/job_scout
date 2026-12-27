@@ -98,12 +98,18 @@ async def reconcile_active_jobs(
     scan_started_at: datetime,
     source: str = "seek",
 ) -> None:
-    """Open/close this source's jobs by whether the scan saw them; other sources are untouched."""
+    """Open/close this source's jobs by whether the scan saw them; other sources are untouched.
+
+    An ad that failed the employer check counts as not seen. Only an eligible ad reopens a job
+    here: one waiting to be checked again reopens when it is promoted.
+    """
     seen_ids = select(JobDraft.external_id).where(
         JobDraft.category_id == category_id,
         JobDraft.source == source,
         JobDraft.last_seen_at >= scan_started_at,
+        JobDraft.status != "ineligible",
     )
+    eligible_ids = seen_ids.where(JobDraft.status == "eligible")
     async with session_factory() as session, session.begin():
         # A draft still waiting to be enriched whose ad has gone must not surface as a new job.
         await session.execute(
@@ -121,7 +127,7 @@ async def reconcile_active_jobs(
             .where(
                 Job.category_id == category_id,
                 Job.source == source,
-                Job.external_id.in_(seen_ids),
+                Job.external_id.in_(eligible_ids),
                 Job.is_active.is_(False),
             )
             .values(is_active=True, last_seen_at=func.now(), updated_at=func.now())

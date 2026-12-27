@@ -2,8 +2,8 @@
 
 ## Monorepo
 
-- Backend: Python 3.15 managed with `uv`, FastAPI, async SQLAlchemy 2.1 + `asyncpg`, PostgreSQL 18+, Alembic, Ruff, pytest, and PostgreSQL 18 Testcontainers.
-- Frontend: React + TypeScript + Vite + Material UI, managed with npm; preserve the Catppuccin Mocha theme in the MUI theme rather than hand-written component CSS.
+- Manage the backend with `uv` and the frontend with npm.
+- Keep the Catppuccin Mocha theme in the MUI theme rather than hand-written component CSS.
 - PostgreSQL schema changes must be made through reversible Alembic migrations; never edit the database schema manually.
 - Use PostgreSQL `uuidv7()` server defaults for all application primary keys; use UUID foreign keys. Never use SQLite. Database tests must use Testcontainers with `postgres:18-alpine`, not a developer or application database.
 - Use the domain-oriented layout in `backend/src/job_scout/`; keep routers, schemas, models, and services inside their owning domain.
@@ -16,7 +16,7 @@
 
 - Do not use blocking network or database I/O inside `async def`; use async clients and `AsyncSession`.
 - Reuse async HTTP clients within a scrape run, close browser/client/session resources, and do not hold a database transaction open while waiting on an external site.
-- Preserve the `category` → `job_draft` → clean `job` flow. Draft source payloads before enrichment; only promote accredited records. Do not mark jobs inactive after an incomplete scrape.
+- Preserve the `category` → `job_draft` → clean `job` flow. Draft source payloads before enrichment; countries with `employer_check` promote only accredited records; the others promote every record that enriches successfully. Do not mark jobs inactive after an incomplete scrape.
 - Keep the current Immigration NZ decision rule: exact `Title == "No Results"` means not accredited; any other response is accepted and the first result is used for NZBN/trading name. Store the full response for audit.
 
 ## Errors and exceptions
@@ -29,7 +29,7 @@
 
 ## Quality checks
 
-- Write a focused test first for each behavior change, run it to confirm the expected failure, then implement and rerun it.
+- Write a focused test first for each backend behavior change, run it to confirm the expected failure, then implement and rerun it.
 - Use pytest for backend behavior and the project's async HTTPX `ASGITransport` fixture for API tests.
 - Run `uv run ruff check src tests migrations --config pyproject.toml` and `uv run ruff format --check src tests migrations --config pyproject.toml` from `backend/`.
 - Run `uv run pytest` from `backend/`; tests start an isolated PostgreSQL 18 Testcontainer and apply Alembic migrations automatically. Docker must be running. Frontend changes must pass `npm run lint` and `npm run build` from `frontend/`.
@@ -53,3 +53,17 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are GitHub issues on `bmhuyquoc104/job_scout`; external PRs are not triaged. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default names: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
