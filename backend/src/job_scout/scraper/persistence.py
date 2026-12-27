@@ -109,6 +109,24 @@ async def save_outcome(
                 processed_at=func.now(),
             )
         )
+        if status == "ineligible":  # an ad that was published before must not stay open
+            closed_id = await session.scalar(
+                update(Job)
+                .where(
+                    Job.category_id == category_id,
+                    Job.source == source,
+                    Job.external_id == external_id,
+                    Job.is_active.is_(True),
+                )
+                .values(is_active=False, updated_at=func.now())
+                .returning(Job.id)
+            )
+            if closed_id is not None:
+                session.add(
+                    JobEvent(
+                        job_id=closed_id, category_id=category_id, event_type=JobEventType.CLOSED
+                    )
+                )
         if status != "eligible" or enriched_data is None:
             return
 

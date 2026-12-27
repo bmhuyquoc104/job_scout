@@ -80,7 +80,25 @@ def job_board_dag(source: str, title: str, schedule: str | None):
             scan_started_at = discover(category, source)
             reconcile(category, scan_started_at, source) >> enrich(category, source)
 
-        sync.expand(category=enabled_categories("{{ params.category }}", source)) >> finished(f"job_scout_{source}_daily")
+        # The Discord summary waits for every source to succeed, so a failed run reports itself.
+        @task.external_python(**EXTERNAL, trigger_rule="one_failed", retries=0)
+        def alert(dag_id: str, started: str) -> None:
+            import asyncio
+            import time
+
+            from job_scout.core.logging import configure_logging
+            from job_scout.notifications.service import RunResult, notify_run
+
+            configure_logging()
+            asyncio.run(
+                notify_run([RunResult(dag_id, "failed")], int(started), int(time.time()))
+            )
+            # This is the last task, so it must fail or Airflow would mark the run successful.
+            raise RuntimeError(f"{dag_id} failed")
+
+        done = finished(f"job_scout_{source}_daily")
+        sync.expand(category=enabled_categories("{{ params.category }}", source)) >> done
+        done >> alert(f"job_scout_{source}_daily", "{{ dag_run.start_date.timestamp() | int }}")
 
     return job_board_daily()
 

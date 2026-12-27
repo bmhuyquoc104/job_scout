@@ -108,3 +108,36 @@ def test_the_permit_page_gives_three_salary_thresholds() -> None:
 def test_a_page_without_the_thresholds_is_refused_not_read_as_empty() -> None:
     with pytest.raises(AppError):
         parse_permit_page("<p>Page not found</p>")
+
+
+def test_two_employments_with_the_same_id_are_an_error_not_a_lost_row() -> None:
+    start = "Managers and directors in the "  # ids are cut to 32 characters
+    with pytest.raises(AppError):
+        parse_csol_docx(
+            docx(
+                HEADER,
+                row(
+                    cell("113", merge=' w:val="restart"'),
+                    cell("ICT", merge=' w:val="restart"'),
+                    cell("1136", merge=None),
+                    cell(start + "retail", start + "wholesale", merge=None),
+                ),
+            )
+        )
+
+
+def test_an_employment_listed_twice_is_kept_once() -> None:
+    title = "Software developers"
+    roles = parse_csol_docx(
+        docx(
+            HEADER,
+            row(
+                cell("113", merge=' w:val="restart"'),
+                cell("ICT", merge=' w:val="restart"'),
+                cell("1136", merge=None),
+                cell(title, title, merge=None),
+            ),
+        )
+    )
+
+    assert [r.title for r in roles] == [title]
