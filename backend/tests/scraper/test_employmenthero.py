@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from job_scout.core.errors import AppError, ErrorCode
+from job_scout.core.errors import AppError, ErrorCode, SourceRequestError
 from job_scout.jobs.models import Job
 from job_scout.scraper import discovery, employmenthero, immigration_client, runner
 from job_scout.scraper.models import JobDraft
@@ -281,3 +281,32 @@ def test_each_country_only_picks_up_its_own_job_links() -> None:
     assert (
         employmenthero.job_url("au-job", "AU") == "https://employmenthero.com/jobs/position/au-job/"
     )
+
+
+@pytest.mark.parametrize(
+    ("broken", "status", "fails"), [(1, 500, False), (4, 500, True), (1, 503, True)]
+)
+async def test_discovery_skips_only_a_few_pages_that_answer_500(
+    scrape_db: tuple[async_sessionmaker[AsyncSession], UUID],
+    eh_site: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    broken: int,
+    status: int,
+    fails: bool,
+) -> None:
+    factory, category_id = scrape_db
+    slugs = [f"job-broken-{number}" for number in range(broken)]
+    eh_site.update(page1=list_page("job-a", *slugs), **{"job-a": job_page()})
+
+    async def fetch_job(_: httpx.AsyncClient, slug: str, country: str) -> str:
+        if slug not in eh_site:
+            raise SourceRequestError(f"status {status}", status)
+        return eh_site[slug]
+
+    monkeypatch.setattr(employmenthero, "fetch_job_page", fetch_job)
+
+    if fails:
+        with pytest.raises(SourceRequestError):
+            await discovery.discover(factory, category_id, "employmenthero")
+    else:
+        assert (await discovery.discover(factory, category_id, "employmenthero")).fetched == 1
