@@ -53,7 +53,7 @@ def _board(module: ModuleType, *covers: ColumnElement[bool], wants_saved: bool =
         extra = {"known": saved} if wants_saved else {}
         async with module.client(category.country) as http:
             async for page in module.pages(http, category.country, **extra):
-                yield [(payload["id"], payload) for payload in page]
+                yield [(p["id"], None if p.get("unreadable") else p) for p in page]
                 await asyncio.sleep(JOB_BOARD_DELAY)
 
     return Source(
@@ -77,7 +77,10 @@ SOURCES: dict[str, Source] = {
         ),
     ),
     "employmenthero": Source(
-        covers=(Category.employmenthero_sector_id.is_not(None),),
+        covers=(
+            Category.employmenthero_sector_id.is_not(None),
+            Category.country.in_(employmenthero.COUNTRIES_COVERED),
+        ),
         listing=lambda category, _: employmenthero.listing(category),
         normalize=lambda payload, _: employmenthero.normalize_listing(payload),
         describe=employmenthero.build_description,

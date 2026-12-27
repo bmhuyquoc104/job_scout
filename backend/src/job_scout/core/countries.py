@@ -2,7 +2,7 @@
 
 Adding a country = add it here (with how its list reads), add a fetcher in green_list/sync.py,
 its boards' coverage in scraper/sources.py, a migration that inserts its categories, and give it an
-employer check in scraper/enrichment.py if its immigration rules have one.
+employer check in scraper/employer_check.py if its immigration rules have one.
 """
 
 from dataclasses import dataclass
@@ -35,6 +35,7 @@ class Country:
     # listing until their own check exists (e.g. Australia's approved sponsor register).
     employer_check: bool
     listing: ListText
+    has_occupation_list: bool = True  # False: only salary thresholds (pay rules)
     currency: str = "$"  # symbol used in the salary labels the job boards build
     # shortcut: hand-written one-liners on the main routes that apply to any job, not scraped;
     # recheck them against the official sites when rules change.
@@ -149,6 +150,7 @@ COUNTRIES: dict[str, Country] = {
             "Opportunity Card (Chancenkarte): points-based visa to look for work.",
             "Skilled worker visa: a recognised qualification and a job offer.",
         ),
+        has_occupation_list=False,
         currency="€",
     ),
     # No SEEK: the boards are Indeed and Glassdoor. The rule is the Critical Skills Occupations
@@ -169,14 +171,14 @@ COUNTRIES: dict[str, Country] = {
                 "Ireland's Critical Skills Occupations List and the salary thresholds for the "
                 "Critical Skills Employment Permit."
             ),
-            code_label="SOC code / amount",
+            code_label="SOC code",
             pathway_label="Permit",
             requirements_label="Requirements",
         ),
         general_routes=(
-            "Critical Skills Employment Permit: a 2-year job offer in a role on the Critical "
-            "Skills Occupations List paying at least €40,904 (relevant degree needed), or in any "
-            "eligible occupation paying over €68,911. The employer applies for the permit.",
+            "Critical Skills Employment Permit: a 2-year job offer meeting its salary threshold, "
+            "in a role on the Critical Skills Occupations List (relevant degree needed) or, at "
+            "the higher threshold, in any eligible occupation. The employer applies for it.",
         ),
         currency="€",
     ),
@@ -210,6 +212,7 @@ COUNTRIES: dict[str, Country] = {
             "EU Blue Card: a job offer at the Blue Card salary; the employer need not be a "
             "recognised sponsor.",
         ),
+        has_occupation_list=False,
         currency="€",
     ),
 }

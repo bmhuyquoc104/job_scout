@@ -18,7 +18,7 @@ async def test_every_client_waits_out_a_rate_limit_the_same_way(
 
     async with httpx.AsyncClient(transport=transport) as http:
         for fetch in (
-            lambda: employmenthero.fetch_list_page(http, 1, 1),
+            lambda: employmenthero.fetch_list_page(http, 1, 1, country="NZ"),
             lambda: green_list_client.fetch_green_list(http),
         ):
             with pytest.raises(Exception, match="429"):

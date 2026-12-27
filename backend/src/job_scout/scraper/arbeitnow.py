@@ -75,7 +75,7 @@ def in_netherlands(job: dict[str, Any]) -> bool:
 IN_COUNTRY = {"DE": in_germany, "NL": in_netherlands}
 
 
-def it_jobs(page: list[dict[str, Any]], country: str = "DE") -> list[dict[str, Any]]:
+def it_jobs(page: list[dict[str, Any]], country: str) -> list[dict[str, Any]]:
     """The page's IT jobs in the country, each given our `id` (the job's slug)."""
     in_country = IN_COUNTRY[country]
     return [
@@ -89,7 +89,7 @@ def it_jobs(page: list[dict[str, Any]], country: str = "DE") -> list[dict[str, A
     ]
 
 
-def client(country: str = "DE") -> AsyncSession:
+def client(country: str) -> AsyncSession:
     if country not in IN_COUNTRY:
         raise AppError(
             ErrorCode.SCRAPE_SOURCE_ERROR, "Arbeitnow only covers Germany and the Netherlands"
@@ -97,7 +97,7 @@ def client(country: str = "DE") -> AsyncSession:
     return http_client.client()
 
 
-async def pages(http: AsyncSession, country: str = "DE") -> AsyncIterator[list[dict[str, Any]]]:
+async def pages(http: AsyncSession, country: str) -> AsyncIterator[list[dict[str, Any]]]:
     for number in range(1, MAX_PAGES + 1):
         body = (await http_client.request(http, "GET", API_URL, params={"page": number})).json()
         data = body.get("data")
@@ -140,7 +140,6 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
         work_arrangements=["Remote"] if payload.get("remote") else [],
         work_types=_work_types([str(t) for t in payload.get("job_types") or []]),
         salary_label="",
-        pay_period="",
         url=str(payload.get("url") or ""),
     )
 

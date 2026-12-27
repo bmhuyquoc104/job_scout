@@ -76,7 +76,7 @@ def test_a_listing_is_normalised_with_its_lmia_status_in_the_description() -> No
         "7",
         "Nord Quantique",
     )
-    assert (listing.salary_label, listing.pay_period) == ("$60,000.00 per year", "Year")
+    assert listing.salary_label == "$60,000.00 per year"
     assert listing.listed_at == datetime(2026, 11, 14, tzinfo=UTC)
     assert jobbank.build_description(payload) == (
         "Tasks: Build sites.\n\nThe employer has an approved LMIA (can hire foreign workers)."

@@ -425,3 +425,39 @@ async def test_downgrading_delisted_drafts_does_not_queue_them_again(
         await connection.execute("DELETE FROM job_draft WHERE external_id = 'delisted-test'")
 
     assert (row["status"], row["attempts"]) == ("failed", 3)
+
+
+async def test_salary_thresholds_move_to_their_own_amount_column(
+    connection: asyncpg.Connection, async_test_database_url: str
+) -> None:
+    await connection.execute("DELETE FROM green_list_role WHERE record_id = 'amount-test'")
+    backend_dir = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "DATABASE_URL": async_test_database_url}
+
+    def alembic(*args: str) -> None:
+        command = ["uv", "run", "alembic", *args]
+        result = subprocess.run(command, cwd=backend_dir, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+
+    async def columns() -> tuple[str, ...]:
+        row = await connection.fetchrow(
+            "SELECT * FROM green_list_role WHERE record_id = 'amount-test'"
+        )
+        return row["anzsco_code"], row.get("amount")
+
+    try:
+        alembic("downgrade", "b3e9d1f7a524")
+        await connection.execute(
+            "INSERT INTO green_list_role (country, record_id, title, anzsco_code, industry, raw) "
+            "VALUES ('DE', 'amount-test', 't', '€50,700', 'Salary threshold 2026', '{}')"
+        )
+        alembic("upgrade", "head")
+        upgraded = await columns()
+        alembic("downgrade", "b3e9d1f7a524")
+        downgraded = await columns()
+    finally:
+        alembic("upgrade", "head")
+        await connection.execute("DELETE FROM green_list_role WHERE record_id = 'amount-test'")
+
+    assert upgraded == ("", "€50,700")
+    assert downgraded == ("€50,700", None)

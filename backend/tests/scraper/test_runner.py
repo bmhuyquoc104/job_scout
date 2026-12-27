@@ -57,7 +57,7 @@ async def test_scrape_commits_draft_before_enrichment_and_upserts_clean_job(
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
     with caplog.at_level(logging.INFO, logger="job_scout.scraper"):
-        first = await run(factory, category_id)
+        first = await run(factory, category_id, source="seek")
     first_seen_at: datetime
     async with factory() as session:
         job = await session.scalar(select(Job).where(Job.external_id == "seek-1"))
@@ -71,7 +71,7 @@ async def test_scrape_commits_draft_before_enrichment_and_upserts_clean_job(
 
     current["title"] = "Senior Data Engineer"
     current["teaser"] = "Updated teaser"
-    second = await run(factory, category_id)
+    second = await run(factory, category_id, source="seek")
 
     async with factory() as session:
         jobs = (await session.scalars(select(Job))).all()
@@ -122,6 +122,6 @@ async def test_run_does_not_count_exhausted_drafts_as_new_failures(
     monkeypatch.setattr(seek_client, "fetch_search_page", fetch_page)
     monkeypatch.setattr(immigration_client, "check_accreditation", never_called)
 
-    summary = await runner.run(factory, category_id)
+    summary = await runner.run(factory, category_id, source="seek")
 
     assert (summary.fetched, summary.failed) == (1, 0)

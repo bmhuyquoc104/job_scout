@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from job_scout.categories.models import Category
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.jobs.models import Job
-from job_scout.scraper import enrichment, immigration_client, runner, seek_client
+from job_scout.scraper import employer_check, enrichment, immigration_client, runner, seek_client
 from job_scout.scraper.models import JobDraft
 from tests.scraper.helpers import make_job, scrape_one, source_listing
 
@@ -46,8 +46,8 @@ async def test_unchanged_seek_payload_is_not_reenriched(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    await runner.run(factory, category_id)
-    second = await runner.run(factory, category_id)
+    await runner.run(factory, category_id, source="seek")
+    second = await runner.run(factory, category_id, source="seek")
 
     async with factory() as session:
         drafts = (await session.scalars(select(JobDraft))).all()
@@ -94,7 +94,7 @@ async def test_enrichment_retries_failed_drafts_but_skips_completed_drafts(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await enrichment.enrich(factory, category_id)
+    summary = await enrichment.enrich(factory, category_id, source="seek")
 
     async with factory() as session:
         retry = await session.scalar(select(JobDraft).where(JobDraft.external_id == "retry-this"))
@@ -135,7 +135,7 @@ async def test_non_accredited_result_closes_existing_job_but_keeps_its_content(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await run(factory, category_id)
+    summary = await run(factory, category_id, source="seek")
 
     async with factory() as session:
         job = await session.scalar(select(Job).where(Job.external_id == "seek-2"))
@@ -178,7 +178,7 @@ async def test_exhausted_accreditation_retries_are_recorded_as_failure(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await run(factory, category_id)
+    summary = await run(factory, category_id, source="seek")
 
     async with factory() as session:
         job = await session.scalar(select(Job).where(Job.external_id == "seek-immigration-fail"))
@@ -223,7 +223,7 @@ async def test_bad_immigration_payload_is_recorded_and_does_not_overwrite_job(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await run(factory, category_id)
+    summary = await run(factory, category_id, source="seek")
 
     async with factory() as session:
         job = await session.scalar(select(Job).where(Job.external_id == "seek-3"))
@@ -338,7 +338,7 @@ async def test_drafts_that_exhausted_their_attempts_are_not_retried(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await enrichment.enrich(factory, category_id)
+    summary = await enrichment.enrich(factory, category_id, source="seek")
 
     assert summary.fetched == 1
     assert len(checked) == 1
@@ -385,7 +385,7 @@ async def test_same_company_is_looked_up_once_per_run(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await enrichment.enrich(factory, category_id)
+    summary = await enrichment.enrich(factory, category_id, source="seek")
 
     assert looked_up == ["Example Company"]
     assert (summary.fetched, summary.eligible, summary.failed) == (2, 2, 0)
@@ -412,7 +412,7 @@ async def test_failed_lookup_is_not_cached_for_the_same_company(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await enrichment.enrich(factory, category_id)
+    summary = await enrichment.enrich(factory, category_id, source="seek")
 
     assert len(looked_up) == 2
     assert (summary.failed, summary.ineligible) == (1, 1)
@@ -503,11 +503,11 @@ async def test_listing_in_a_country_without_an_employer_check_is_promoted_withou
 
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
     monkeypatch.setattr(immigration_client, "check_accreditation", never_called)
-    monkeypatch.setattr(enrichment, "async_playwright", never_called, raising=False)
+    monkeypatch.setattr(employer_check, "async_playwright", never_called, raising=False)
     monkeypatch.setattr(seek_client, "fetch_description", full)
 
     try:
-        summary = await enrichment.enrich(factory, au_id)
+        summary = await enrichment.enrich(factory, au_id, source="seek")
     finally:  # the test database is shared, so leave the category off for other tests
         async with factory() as session, session.begin():
             await session.execute(
@@ -558,7 +558,7 @@ async def test_a_dutch_listing_from_a_recognised_sponsor_gets_a_note_but_no_visa
         return {"bunq"}
 
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
-    monkeypatch.setattr(enrichment.ind_register, "fetch_register", register)
+    monkeypatch.setattr(employer_check.ind_register, "fetch_register", register)
     try:
         await enrichment.enrich(factory, nl_id, "arbeitnow")
     finally:
@@ -600,7 +600,66 @@ async def test_a_crashed_browser_page_is_replaced_so_later_listings_still_run(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await runner.run(factory, category_id)
+    summary = await runner.run(factory, category_id, source="seek")
 
     assert (summary.failed, summary.ineligible) == (1, 1)
     assert pages[0] is not pages[1]
+
+
+async def test_a_browser_that_cannot_reopen_a_page_stops_without_using_up_retries(
+    scrape_db: tuple[async_sessionmaker[AsyncSession], UUID],
+    fake_browser: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory, category_id = scrape_db
+    async with factory() as session, session.begin():
+        for external_id in ("first", "second"):
+            session.add(
+                JobDraft(
+                    category_id=category_id,
+                    external_id=external_id,
+                    raw_payload=source_listing(external_id),
+                )
+            )
+    opened = 0
+
+    class Page:
+        async def close(self) -> None:
+            return None
+
+    class Browser:
+        async def new_page(self) -> Page:
+            nonlocal opened
+            opened += 1
+            if opened > 1:
+                raise RuntimeError("Browser has been closed")
+            return Page()
+
+        async def close(self) -> None:
+            return None
+
+    class Playwright:
+        def __init__(self) -> None:
+            async def launch(*, headless: bool) -> Browser:
+                return Browser()
+
+            self.chromium = type("Chromium", (), {"launch": staticmethod(launch)})
+
+        async def __aenter__(self) -> Playwright:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    async def crash(*_: object) -> None:
+        raise RuntimeError("Page crashed")
+
+    monkeypatch.setattr(employer_check, "async_playwright", Playwright)
+    monkeypatch.setattr(immigration_client, "check_accreditation", crash)
+
+    with pytest.raises(AppError):
+        await enrichment.enrich(factory, category_id, source="seek")
+
+    async with factory() as session:
+        attempts = (await session.scalars(select(JobDraft.attempts))).all()
+    assert attempts == [0, 0]

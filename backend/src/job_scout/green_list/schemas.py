@@ -9,6 +9,7 @@ class GreenListRoleItem(BaseModel):
     title: str
     anzsco_code: str
     industry: str
+    amount: str | None  # only for a pay rule
     tier: int | None
     # Australia: the official lists the role is on; empty for NZ.
     lists: list[str]
@@ -46,6 +47,8 @@ class GreenListResponse(BaseModel):
     tier_2: int
     total: int
     roles: list[GreenListRoleItem]
+    # Salary thresholds: not occupations, so not in `roles` or the counts.
+    pay_rules: list[GreenListRoleItem]
 
 
 class GreenListChange(BaseModel):
@@ -55,8 +58,13 @@ class GreenListChange(BaseModel):
     title: str
     anzsco_code: str
     industry: str
+    pay_rule: bool
+    amount: str | None  # only for a pay rule
     # Only for tier changes: the tier the role came from.
     from_tier: int | None = None
+    # Only for amount changes: the salary threshold before and after.
+    from_amount: str | None = None
+    to_amount: str | None = None
     # The tier the role has (for a tier change: the tier it moved to); None without tiers.
     tier: int | None
 
@@ -67,10 +75,12 @@ class GreenListChangesResponse(BaseModel):
 
 class RouteRole(BaseModel):
     title: str
-    code: str  # the country's occupation code (ANZSCO, NOC) or the salary threshold
+    code: str  # the country's occupation code (ANZSCO, NOC); empty for a pay rule
+    amount: str | None  # only for a pay rule
     tier: int | None
     lists: list[str]
     pathway: str
+    requirements: str  # for a pay rule, what its amount means (period, conditions)
 
 
 class CountryRoutes(BaseModel):
@@ -80,6 +90,10 @@ class CountryRoutes(BaseModel):
     # Routes that apply to any job, then the roles on the country's list that match the title.
     general_routes: list[str]
     roles: list[RouteRole]
+    # Salary thresholds, which apply to any job.
+    pay_rules: list[RouteRole]
+    # The country has salary thresholds and no occupation list to match against.
+    salary_only: bool
 
 
 class RoutesResponse(BaseModel):

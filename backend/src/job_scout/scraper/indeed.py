@@ -14,7 +14,7 @@ from job_scout.config import settings
 from job_scout.core.countries import COUNTRIES
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.scraper import http_client
-from job_scout.scraper.normalization import NormalizedListing, get_pay_period, html_description
+from job_scout.scraper.normalization import NormalizedListing, html_description
 
 API_URL = "https://apis.indeed.com/graphql"
 SEARCH_TERM = "IT"
@@ -95,14 +95,6 @@ _QUERY = """
                     employer {{
                         relativeCompanyPageUrl
                         name
-                        ugcStats {{
-                            ratings {{
-                                overallRating {{
-                                    value
-                                    count
-                                }}
-                            }}
-                        }}
                         dossier {{
                             employerDetails {{
                                 addresses
@@ -129,7 +121,7 @@ _QUERY = """
 """
 
 
-def client(country: str = "NZ") -> AsyncSession:
+def client(country: str) -> AsyncSession:
     if not settings.indeed_api_key:
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "INDEED_API_KEY is not set")
     locale = COUNTRIES[country].seek_locale  # Indeed uses the same en-XX locale names
@@ -144,7 +136,7 @@ def client(country: str = "NZ") -> AsyncSession:
     )
 
 
-def build_query(cursor: str | None, country: str = "NZ") -> str:
+def build_query(cursor: str | None, country: str) -> str:
     place = json.dumps(COUNTRIES[country].search_place)
     return _QUERY.format(
         what=f"what: {json.dumps(SEARCH_TERM)}",
@@ -155,9 +147,7 @@ def build_query(cursor: str | None, country: str = "NZ") -> str:
     )
 
 
-def parse_search(
-    data: dict[str, Any], country: str = "NZ"
-) -> tuple[list[dict[str, Any]], str | None]:
+def parse_search(data: dict[str, Any], country: str) -> tuple[list[dict[str, Any]], str | None]:
     """The page's jobs (each given our `id` and `url`) and the next-page cursor, if any."""
     search = (data.get("data") or {}).get("jobSearch")
     if not search:
@@ -175,7 +165,7 @@ def parse_search(
     return payloads, (search.get("pageInfo") or {}).get("nextCursor")
 
 
-async def pages(http: AsyncSession, country: str = "NZ") -> AsyncIterator[list[dict[str, Any]]]:
+async def pages(http: AsyncSession, country: str) -> AsyncIterator[list[dict[str, Any]]]:
     cursor: str | None = None
     for _ in range(MAX_PAGES):
         response = await http_client.request(
@@ -223,7 +213,6 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
         work_arrangements=[],
         work_types=list(dict.fromkeys(work_types)),
         salary_label=salary_label,
-        pay_period=get_pay_period(salary_label),
         url=str(payload.get("url") or ""),
     )
 

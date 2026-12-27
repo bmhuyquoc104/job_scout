@@ -9,7 +9,7 @@ from job_scout.categories.models import Category
 from job_scout.core.countries import COUNTRIES
 from job_scout.jobs.models import Job
 from job_scout.jobs.schemas import CountryJobStats, CountryVisaStats, JobComparison, JobQuery
-from job_scout.jobs.service import job_filters
+from job_scout.jobs.service import job_filters, open_jobs
 from job_scout.jobs.titles import core_words, has_word
 
 
@@ -21,7 +21,7 @@ async def compare_job(
     # shortcut: every word must appear (so a long title finds few jobs); loosen to "most words"
     # if people search with full ad titles.
     matches = [
-        Category.enabled.is_(True),
+        *open_jobs(),
         *(has_word(word) for word in wanted),
         *job_filters(JobQuery(status="all", **(filters or {}))),
     ]
@@ -34,7 +34,7 @@ async def compare_job(
             func.count().filter(Job.visa_sponsor.is_(True)),
         )
         .join(Category, Category.id == Job.category_id)
-        .where(Job.is_active.is_(True), *matches)
+        .where(*matches)
         .group_by(Category.country, Job.source)
     )
     salaries = (
@@ -44,7 +44,7 @@ async def compare_job(
             func.percentile_cont(0.5).within_group(Job.annual_salary_max),
         )
         .join(Category, Category.id == Job.category_id)
-        .where(Job.is_active.is_(True), Job.annual_salary_min.is_not(None), *matches)
+        .where(Job.annual_salary_min.is_not(None), *matches)
         .group_by(Category.country)
     )
     by_source: dict[str, dict[str, int]] = {}
@@ -64,7 +64,7 @@ async def compare_job(
         await session.execute(
             select(Category.country, Job.seniority, func.count())
             .join(Category, Category.id == Job.category_id)
-            .where(Job.is_active.is_(True), *matches)
+            .where(*matches)
             .group_by(Category.country, Job.seniority)
         )
     ).all():
@@ -80,7 +80,7 @@ async def compare_job(
             .select_from(Job)
             .join(Category, Category.id == Job.category_id)
             .join(arrangements, true())
-            .where(Job.is_active.is_(True), *matches)
+            .where(*matches)
             .group_by(Category.country, arrangements.c.value)
         )
     ).all():
@@ -91,7 +91,6 @@ async def compare_job(
             .select_from(Job)
             .join(Category, Category.id == Job.category_id)
             .where(
-                Job.is_active.is_(True),
                 func.jsonb_array_length(Job.work_arrangements) == 0,
                 *matches,
             )
@@ -106,7 +105,7 @@ async def compare_job(
                 select(Category.country, func.percentile_cont(0.5).within_group(Job.required_years))
                 .select_from(Job)
                 .join(Category, Category.id == Job.category_id)
-                .where(Job.is_active.is_(True), Job.required_years.is_not(None), *matches)
+                .where(Job.required_years.is_not(None), *matches)
                 .group_by(Category.country)
             )
         ).all()
@@ -143,7 +142,7 @@ async def visa_by_country(session: AsyncSession) -> list[CountryVisaStats]:
                     Category.country, func.count(), func.count().filter(Job.visa_sponsor.is_(True))
                 )
                 .join(Category, Category.id == Job.category_id)
-                .where(Job.is_active.is_(True), Category.enabled.is_(True))
+                .where(*open_jobs())
                 .group_by(Category.country)
             )
         ).all()

@@ -6,6 +6,7 @@ from sqlalchemy import ColumnElement, Text, case, cast, func, not_, or_, select
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from job_scout.categories.models import Category
 from job_scout.categories.service import require_enabled_category
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.jobs.models import Job, JobEvent, JobEventType
@@ -62,6 +63,19 @@ _SORT_KEYS: dict[str, ColumnElement[Any]] = {
 }
 
 
+def open_jobs(country: str | None = None) -> list[ColumnElement[bool]]:
+    """What counts as an open job across categories (join Category): in one country or all."""
+    filters = [Job.is_active.is_(True), Category.enabled.is_(True)]
+    return filters if country is None else [*filters, Category.country == country]
+
+
+def in_country(country: str) -> ColumnElement[bool]:
+    """Jobs in any of a country's enabled categories."""
+    return Job.category_id.in_(
+        select(Category.id).where(Category.country == country, Category.enabled.is_(True))
+    )
+
+
 def job_filters(query: JobQuery, category_id: UUID | None = None) -> list[ColumnElement[bool]]:
     """What a JobQuery narrows to, in one category or (None) across all of them."""
     filters = [] if category_id is None else [Job.category_id == category_id]
@@ -103,12 +117,9 @@ def job_filters(query: JobQuery, category_id: UUID | None = None) -> list[Column
     return filters
 
 
-async def list_category_jobs(
-    session: AsyncSession, category_id: UUID, query: JobQuery
-) -> PaginatedJobs:
-    category = await require_enabled_category(session, category_id)
-
-    filters = job_filters(query, category_id)
+async def _page(
+    session: AsyncSession, filters: list[ColumnElement[bool]], query: JobQuery
+) -> tuple[list[JobListItem], int]:
     total = await session.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
     key = _SORT_KEYS[query.sort]
     primary = key.asc() if query.order == "asc" else key.desc()
@@ -122,11 +133,27 @@ async def list_category_jobs(
             .offset(query.offset)
         )
     ).all()
+    items = [
+        JobListItem.model_validate(job).model_copy(update={"closed_at": closed_at})
+        for job, closed_at in rows
+    ]
+    return items, total
+
+
+async def list_country_jobs(
+    session: AsyncSession, country: str, query: JobQuery
+) -> tuple[list[JobListItem], int]:
+    """One page of a country's jobs across its categories, and how many there are."""
+    return await _page(session, [in_country(country), *job_filters(query)], query)
+
+
+async def list_category_jobs(
+    session: AsyncSession, category_id: UUID, query: JobQuery
+) -> PaginatedJobs:
+    category = await require_enabled_category(session, category_id)
+    items, total = await _page(session, job_filters(query, category_id), query)
     return PaginatedJobs(
-        items=[
-            JobListItem.model_validate(job).model_copy(update={"closed_at": closed_at})
-            for job, closed_at in rows
-        ],
+        items=items,
         total=total,
         limit=query.limit,
         offset=query.offset,
@@ -139,12 +166,15 @@ async def get_job_facets(session: AsyncSession, category_id: UUID) -> JobFacets:
     await require_enabled_category(session, category_id)
     rows = (
         await session.execute(
-            select(Job.work_arrangements, Job.work_types).where(Job.category_id == category_id)
+            select(Job.work_arrangements, Job.work_types, Job.source).where(
+                Job.category_id == category_id
+            )
         )
     ).all()
     return JobFacets(
-        arrangements=sorted({value for arrangements, _ in rows for value in arrangements}),
-        work_types=sorted({value for _, work_types in rows for value in work_types}),
+        arrangements=sorted({value for arrangements, _, _ in rows for value in arrangements}),
+        work_types=sorted({value for _, types, _ in rows for value in types}),
+        sources=sorted({source for _, _, source in rows}),
     )
 
 

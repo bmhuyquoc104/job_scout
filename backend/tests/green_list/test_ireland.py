@@ -97,7 +97,7 @@ PERMIT_PAGE = (
 def test_the_permit_page_gives_three_salary_thresholds() -> None:
     thresholds = {r.record_id: r for r in parse_permit_page(PERMIT_PAGE)}
 
-    assert {k: v.anzsco_code for k, v in thresholds.items()} == {
+    assert {k: v.amount for k, v in thresholds.items()} == {
         "critical-skills-csol": "€40,904",
         "critical-skills-graduate": "€36,848",
         "critical-skills-any-occupation": "€68,911",

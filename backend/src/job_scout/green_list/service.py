@@ -5,7 +5,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from job_scout.core.countries import COUNTRIES
 from job_scout.green_list.models import GreenListEvent, GreenListEventType, GreenListRole
-from job_scout.green_list.parsing import SALARY_THRESHOLD
 from job_scout.green_list.routes import matching_roles
 from job_scout.green_list.schemas import (
     CountryRoutes,
@@ -21,7 +20,7 @@ from job_scout.green_list.schemas import (
 _MAX_CHANGES = 500
 
 
-async def get_green_list(session: AsyncSession, country: str = "NZ") -> GreenListResponse:
+async def get_green_list(session: AsyncSession, country: str) -> GreenListResponse:
     """A country's roles on the list now, with tier or list counts and any recent tier move."""
     roles = (
         await session.scalars(
@@ -30,6 +29,8 @@ async def get_green_list(session: AsyncSession, country: str = "NZ") -> GreenLis
             .order_by(GreenListRole.title)
         )
     ).all()
+    pay_rules = [role for role in roles if role.is_pay_rule]
+    roles = [role for role in roles if not role.is_pay_rule]
     # Oldest first, so the last tier change per role wins.
     moves = await session.execute(
         select(GreenListEvent.role_id, GreenListEvent.occurred_at, GreenListEvent.details)
@@ -56,17 +57,18 @@ async def get_green_list(session: AsyncSession, country: str = "NZ") -> GreenLis
         source_name=COUNTRIES[country].immigration_body,
         labels=ListLabels.model_validate(COUNTRIES[country].listing),
         list_counts=dict(Counter(name for role in roles for name in role.lists)),
-        synced_at=max((role.last_seen_at for role in roles), default=None),
+        synced_at=max((role.last_seen_at for role in [*roles, *pay_rules]), default=None),
         tier_1=sum(role.tier == 1 for role in roles),
         tier_2=sum(role.tier == 2 for role in roles),
         total=len(roles),
         roles=items,
+        pay_rules=[
+            GreenListRoleItem.model_validate(rule, from_attributes=True) for rule in pay_rules
+        ],
     )
 
 
-async def get_changes(
-    session: AsyncSession, days: int, country: str = "NZ"
-) -> GreenListChangesResponse:
+async def get_changes(session: AsyncSession, days: int, country: str) -> GreenListChangesResponse:
     rows = (
         await session.execute(
             select(GreenListEvent, GreenListRole)
@@ -88,11 +90,27 @@ async def get_changes(
                 title=role.title,
                 anzsco_code=role.anzsco_code,
                 industry=role.industry,
+                pay_rule=role.is_pay_rule,
+                amount=role.amount,
                 from_tier=(event.details or {}).get("from_tier"),
+                from_amount=(event.details or {}).get("from_amount"),
+                to_amount=(event.details or {}).get("to_amount"),
                 tier=(event.details or {}).get("to_tier", role.tier),
             )
             for event, role in rows
         ]
+    )
+
+
+def _route_role(role: GreenListRole) -> RouteRole:
+    return RouteRole(
+        title=role.title,
+        code=role.anzsco_code,
+        amount=role.amount,
+        tier=role.tier,
+        lists=role.lists,
+        pathway=role.pathway,
+        requirements=role.requirements,
     )
 
 
@@ -103,23 +121,17 @@ async def get_routes(session: AsyncSession, title: str) -> RoutesResponse:
     ).all()
     countries = []
     for code, country in COUNTRIES.items():
-        matches = matching_roles(title, [role for role in roles if role.country == code])
+        own = [role for role in roles if role.country == code]
+        pay_rules = sorted((r for r in own if r.is_pay_rule), key=lambda r: r.title)
         countries.append(
             CountryRoutes(
                 country=code,
                 country_name=country.name,
                 list_name=country.occupation_list_name,
                 general_routes=list(country.general_routes),
-                roles=[
-                    RouteRole(
-                        title=role.title,
-                        code=role.anzsco_code,
-                        tier=role.tier,
-                        lists=role.lists,
-                        pathway=role.pathway,
-                    )
-                    for role in matches
-                ],
+                roles=[_route_role(role) for role in matching_roles(title, own)],
+                pay_rules=[_route_role(role) for role in pay_rules],
+                salary_only=not country.has_occupation_list,
             )
         )
     return RoutesResponse(title=title, countries=countries)
@@ -130,7 +142,7 @@ async def get_titles(session: AsyncSession) -> list[str]:
     titles = await session.scalars(
         select(GreenListRole.title).where(
             GreenListRole.is_active.is_(True),
-            GreenListRole.industry.not_like(f"{SALARY_THRESHOLD}%"),
+            ~GreenListRole.is_pay_rule,
         )
     )
     unique: dict[str, str] = {}

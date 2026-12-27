@@ -14,7 +14,11 @@ from job_scout.config import settings
 from job_scout.core.countries import COUNTRIES
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.scraper import http_client
-from job_scout.scraper.normalization import NormalizedListing, get_pay_period, html_description
+from job_scout.scraper.normalization import (
+    NormalizedListing,
+    html_description,
+    unreadable,
+)
 
 SEARCH_TERM = "IT"
 # shortcut: the country name is resolved through Glassdoor's location lookup (a country).
@@ -114,14 +118,14 @@ _DETAILS_ALIAS = """
 """
 
 
-def client(country: str = "NZ") -> AsyncSession:
+def client(country: str) -> AsyncSession:
     if not settings.glassdoor_csrf_token:
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, "GLASSDOOR_CSRF_TOKEN is not set")
     return http_client.client({"gd-csrf-token": settings.glassdoor_csrf_token})
 
 
 async def _graph(
-    http: AsyncSession, operation: str, query: str, variables: dict[str, Any], country: str = "NZ"
+    http: AsyncSession, operation: str, query: str, variables: dict[str, Any], country: str
 ) -> Any:
     body = [{"operationName": operation, "variables": variables, "query": query}]
     response = await http_client.request(
@@ -153,7 +157,7 @@ async def _search_variables(http: AsyncSession, country: str) -> dict[str, Any]:
     }
 
 
-async def _descriptions(http: AsyncSession, ids: list[str], country: str = "NZ") -> dict[str, str]:
+async def _descriptions(http: AsyncSession, ids: list[str], country: str) -> dict[str, str]:
     found: dict[str, str] = {}
     for start in range(0, len(ids), DETAILS_PER_REQUEST):
         aliases = "".join(
@@ -162,11 +166,11 @@ async def _descriptions(http: AsyncSession, ids: list[str], country: str = "NZ")
         answer = await _graph(http, "JobDetails", f"query JobDetails {{{aliases}}}", {}, country)
         for alias, view in (answer.get("data") or {}).items():
             if view:
-                found[alias[1:]] = view["job"]["description"]
+                found[alias[1:]] = view["job"]["description"] or ""
     return found
 
 
-async def pages(http: AsyncSession, country: str = "NZ") -> AsyncIterator[list[dict[str, Any]]]:
+async def pages(http: AsyncSession, country: str) -> AsyncIterator[list[dict[str, Any]]]:
     variables = await _search_variables(http, country)
     cursor: str | None = None
     today = datetime.now(UTC).date()
@@ -185,9 +189,12 @@ async def pages(http: AsyncSession, country: str = "NZ") -> AsyncIterator[list[d
             )
         payloads = [parse_listing(item, today, country) for item in result.get("jobListings") or []]
         descriptions = await _descriptions(http, [p["id"] for p in payloads], country)
-        for payload in payloads:
-            payload["description"] = descriptions.get(payload["id"], "")
-        yield payloads
+        yield [
+            {**payload, "description": text}
+            if (text := descriptions.get(payload["id"]))
+            else unreadable(payload["id"])
+            for payload in payloads
+        ]
         cursor = {c["pageNumber"]: c["cursor"] for c in result.get("paginationCursors") or []}.get(
             page + 1
         )
@@ -196,7 +203,7 @@ async def pages(http: AsyncSession, country: str = "NZ") -> AsyncIterator[list[d
     raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR, f"Exceeded {MAX_PAGES} Glassdoor pages")
 
 
-def parse_listing(listing: dict[str, Any], today: date, country: str = "NZ") -> dict[str, Any]:
+def parse_listing(listing: dict[str, Any], today: date, country: str) -> dict[str, Any]:
     """A search result flattened into our payload (with `id`, `url` and a posted date)."""
     view = listing["jobview"]
     header, job = view["header"], view["job"]
@@ -242,7 +249,6 @@ def normalize_listing(payload: dict[str, Any]) -> NormalizedListing:
         work_arrangements=[],
         work_types=list(dict.fromkeys(work_types)),
         salary_label=salary_label,
-        pay_period=get_pay_period(salary_label),
         url=str(payload.get("url") or ""),
     )
 

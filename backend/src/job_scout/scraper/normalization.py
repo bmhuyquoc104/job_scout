@@ -20,7 +20,6 @@ class NormalizedListing(BaseModel):
     work_arrangements: list[str]
     work_types: list[str]
     salary_label: str
-    pay_period: str
     url: str
 
 
@@ -53,25 +52,40 @@ def html_description(source: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-_AMOUNT = re.compile(r"[$€]\s*(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", re.IGNORECASE)
-# Pay period -> multiplier to a yearly figure (40h x 52 weeks = 2080h; 260 working days).
-_PERIODS = (
-    (re.compile(r"per\s*(?:hour|hr)|/\s*h(?:ou)?r|hourly", re.IGNORECASE), 2080),
-    (re.compile(r"per\s*day|/\s*day|daily", re.IGNORECASE), 260),
-    (re.compile(r"per\s*week|/\s*w(?:ee)?k|weekly", re.IGNORECASE), 52),
-    (re.compile(r"per\s*month|/\s*mo(?:nth)?|monthly", re.IGNORECASE), 12),
-    (re.compile(r"per\s*(?:year|annum)|/\s*y(?:ea)?r|\bp\.?a\b|annum|yearly|annual", re.I), 1),
+_CURRENCIES = "".join(sorted({c.currency for c in COUNTRIES.values()}))
+_AMOUNT = re.compile(rf"[{re.escape(_CURRENCIES)}]\s*(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", re.IGNORECASE)
+# "per hour", or "$30 an hour": the article only counts straight after an amount.
+_EACH = r"(?:per\s*|(?<=[\dk])\s+an?\s+)"
+# (pay period, what says it, multiplier to a yearly figure: 40h x 52 weeks; 260 working days)
+_PERIODS = tuple(
+    (name, re.compile(pattern, re.IGNORECASE), factor)
+    for name, pattern, factor in (
+        ("Hour", rf"{_EACH}(?:hour|hr)|/\s*h(?:ou)?r|hourly", 2080),
+        ("Day", rf"{_EACH}day|/\s*day|daily", 260),
+        ("Week", rf"{_EACH}week|/\s*w(?:ee)?k|weekly", 52),
+        ("Month", rf"{_EACH}month|/\s*mo(?:nth)?|monthly", 12),
+        ("Year", rf"{_EACH}(?:year|annum)|/\s*y(?:ea)?r|\bp\.?a\b|annum|yearly|annual", 1),
+    )
 )
 _UP_TO = re.compile(r"\bup\s*to\b|\bmax(?:imum)?\b", re.IGNORECASE)
 _FROM = re.compile(r"\b(?:from|starting|min(?:imum)?)\b", re.IGNORECASE)
 _MIN_ANNUAL, _MAX_ANNUAL = 10_000, 1_000_000
 
 
+def _period(label: str) -> tuple[str, int | None]:
+    """The pay period a label writes and its yearly multiplier; ("", None) if it writes none."""
+    return next(((name, f) for name, pattern, f in _PERIODS if pattern.search(label)), ("", None))
+
+
+def pay_period(label: str) -> str:
+    return _period(label)[0]
+
+
 def parse_salary(label: str) -> tuple[int | None, int | None]:
     """Estimate (min, max) annual NZD from free-text pay; (None, None) if there is no figure.
 
-    shortcut: only `$`/`€` amounts are read and hours/days are annualised at 2080h/260d; upgrade if
-    SEEK starts sending structured pay data.
+    shortcut: only the countries' currency symbols are read and hours/days are annualised
+    at 2080h/260d; upgrade if SEEK starts sending structured pay data.
     """
     amounts = [
         float(match.group(1).replace(",", "")) * (1000 if match.group(2) else 1)
@@ -79,7 +93,7 @@ def parse_salary(label: str) -> tuple[int | None, int | None]:
     ][:2]
     if not amounts:
         return None, None
-    factor = next((factor for pattern, factor in _PERIODS if pattern.search(label)), None)
+    factor = _period(label)[1]
     if factor is None:  # no pay period written: big numbers are yearly, small ones hourly
         factor = 1 if max(amounts) >= _MIN_ANNUAL else 2080 if max(amounts) <= 500 else None
     if factor is None:
@@ -143,18 +157,7 @@ def region_of(location: str) -> str:
     return region or "Not stated"
 
 
-def get_pay_period(salary: str = "") -> str:
-    normalized = salary.lower()
-    if "week" in normalized:
-        return "Week"
-    if "month" in normalized:
-        return "Month"
-    if "year" in normalized or "annum" in normalized or "pa" in normalized:
-        return "Year"
-    return ""
-
-
-def normalize_listing(payload: dict[str, Any], country: str = "NZ") -> NormalizedListing:
+def normalize_listing(payload: dict[str, Any], country: str) -> NormalizedListing:
     external_id = str(payload.get("id") or "")
     advertiser = payload.get("advertiser") or {}
     company_name = payload.get("companyName")
@@ -183,12 +186,18 @@ def normalize_listing(payload: dict[str, Any], country: str = "NZ") -> Normalize
         ],
         work_types=payload.get("workTypes") or [],
         salary_label=salary_label,
-        pay_period=get_pay_period(salary_label),
         url=f"https://{COUNTRIES[country].seek_host}/job/{external_id}",
     )
 
 
-Page = list[tuple[str, dict[str, Any]]]  # one page of a scan: (external id, payload)
+# One page of a scan: (external id, payload). A None payload is a job that is still listed but
+# could not be read this time; it keeps what was saved and must not be closed.
+Page = list[tuple[str, dict[str, Any] | None]]
+
+
+def unreadable(job_id: str) -> dict[str, Any]:
+    """What a board's `pages` yields for a listed job it could not read."""
+    return {"id": job_id, "unreadable": True}
 
 
 def draft_key(payload: dict[str, Any]) -> str:

@@ -13,7 +13,7 @@ def role(title: str, country: str = "NZ", **fields: object) -> GreenListRole:
         record_id=f"{country}-{title}",
         title=title,
         anzsco_code="1",
-        industry=str(fields.pop("industry", "ICT")),
+        industry="ICT",
         raw={},
         **fields,
     )
@@ -56,10 +56,23 @@ def test_a_title_whose_words_all_appear_in_a_long_role_name_matches_it() -> None
     ]
 
 
-def test_salary_threshold_roles_apply_to_every_job() -> None:
-    threshold = role("EU Blue Card: standard salary", "DE", industry="Salary threshold 2026")
+def test_salary_thresholds_are_pay_rules_not_matches() -> None:
+    threshold = role("EU Blue Card: standard salary", "DE", amount="€1")
 
-    assert titles("Chef", threshold) == ["EU Blue Card: standard salary"]
+    assert titles("Chef", threshold) == []
+
+
+async def test_routes_return_pay_rules_apart_from_matching_roles(
+    green_api: AsyncClient, green_db: Factory
+) -> None:
+    async with green_db() as session, session.begin():
+        session.add(role("EU Blue Card: standard salary", "DE", amount="€1"))
+
+    body = (await green_api.get("/api/green-list/routes", params={"title": "Chef"})).json()
+
+    germany = next(c for c in body["countries"] if c["country"] == "DE")
+    assert germany["roles"] == [] and germany["salary_only"] is True
+    assert [r["title"] for r in germany["pay_rules"]] == ["EU Blue Card: standard salary"]
 
 
 async def test_the_api_compares_every_country_for_a_job_title(
@@ -98,10 +111,48 @@ async def test_the_titles_endpoint_lists_each_role_once_across_countries(
                 role("Software Engineer", "NZ"),
                 role("software engineer", "AU"),
                 role("Chef", "AU"),
-                role("EU Blue Card: standard salary", "DE", industry="Salary threshold 2026"),
+                role("EU Blue Card: standard salary", "DE", amount="€1"),
             ]
         )
 
     body = (await green_api.get("/api/green-list/titles")).json()
 
     assert body == ["Chef", "Software Engineer"]  # case-insensitive duplicates and rules dropped
+
+
+def test_compound_spellings_match_like_they_do_in_the_jobs_table() -> None:
+    assert titles("Frontend Developer", role("Front End Developer")) == ["Front End Developer"]
+    assert titles("Frontend", role("Front End Developer")) == ["Front End Developer"]
+
+
+def test_a_plural_matches_its_singular() -> None:
+    assert titles("nurses", role("Nurse")) == ["Nurse"]
+    assert titles("Surveyor", role("Surveyors")) == ["Surveyors"]
+
+
+async def test_a_pay_rule_says_what_its_amount_means(
+    green_api: AsyncClient, green_db: Factory
+) -> None:
+    async with green_db() as session, session.begin():
+        session.add(
+            role(
+                "Standard salary",
+                "DE",
+                amount="€1",
+                requirements="Minimum gross annual salary",
+            )
+        )
+
+    body = (await green_api.get("/api/green-list/routes", params={"title": "Chef"})).json()
+
+    germany = next(c for c in body["countries"] if c["country"] == "DE")
+    assert germany["pay_rules"][0]["requirements"] == "Minimum gross annual salary"
+
+
+async def test_having_no_occupation_list_does_not_depend_on_a_sync(
+    green_api: AsyncClient,
+) -> None:
+    body = (await green_api.get("/api/green-list/routes", params={"title": "engineer"})).json()
+
+    salary_only = {c["country"] for c in body["countries"] if c["salary_only"]}
+    assert salary_only == {"DE", "NL"}

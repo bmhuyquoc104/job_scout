@@ -1,5 +1,6 @@
 import json
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -13,7 +14,7 @@ from job_scout.config import settings
 from job_scout.core.countries import COUNTRIES
 from job_scout.core.rate_limit import RateLimiter
 from job_scout.database import get_session
-from job_scout.jobs.models import Job
+from job_scout.jobs.models import Job, JobEvent
 from job_scout.main import app
 
 Context = tuple[AsyncClient, Category, list[Job]]
@@ -119,6 +120,49 @@ async def test_trend_summarises_opens_and_closes_in_the_window(api_context: Cont
 
     assert body["reply"].startswith("New Zealand: open jobs went from")
     assert "in the last 30 days." in body["reply"]
+
+
+@freeze_time("2026-10-21T12:00:00Z")
+async def test_search_regions_and_trend_cover_every_category_of_the_country(
+    api_context: Context,
+) -> None:
+    client, category, _ = api_context
+    opener = asynccontextmanager(app.dependency_overrides[get_session])
+    async with opener() as session:
+        second = Category(name="Second", slug="second", seek_classification_id="9999", country="NZ")
+        session.add(second)
+        await session.flush()
+        job = Job(
+            category_id=second.id,
+            source="seek",
+            external_id="acc-1",
+            company_name="Books",
+            location="Dunedin",
+            salary_label="",
+            pay_period="",
+            position="Accountant",
+            job_description="",
+            url="https://www.seek.co.nz/job/acc-1",
+        )
+        session.add(job)
+        await session.flush()
+        session.add(
+            JobEvent(
+                job_id=job.id,
+                category_id=second.id,
+                event_type="new",
+                occurred_at=datetime(2026, 10, 4, tzinfo=UTC),
+            )
+        )
+        await session.flush()
+
+    search = await _ask(client, "jobs in New Zealand")
+    regions = await _ask(client, "where are the jobs located", category.country)
+    trend = await _ask(client, "is hiring growing this month", category.country)
+
+    assert "Found 3 open jobs" in search["reply"]
+    assert "- Dunedin: 1" in regions["reply"] and "- Wellington: 1" in regions["reply"]
+    assert "to 3 (" in trend["reply"]
 
 
 async def test_an_empty_message_is_rejected(api_context: Context) -> None:
@@ -621,3 +665,36 @@ async def test_the_jobs_list_ignores_the_same_level_words_as_the_comparison(
     body = await _ask(client, "staff engineer jobs in new zealand", "NZ")
 
     assert "Found 2 open jobs" in body["reply"]
+
+
+async def test_salary_thresholds_are_not_counted_as_matches(api_context: Context) -> None:
+    client, _, _ = api_context
+    await _add_role("EU Blue Card: standard salary", "DE", amount="€1")
+
+    ranked = await _ask(client, "which country is easiest to immigrate to as a chef", "AU")
+    single = await _ask(client, "what are the routes for a chef in germany", "AU")
+
+    assert "- Germany: no priority list, salary thresholds apply" in ranked["reply"]
+    assert "isn't on" not in single["reply"]
+    assert "- EU Blue Card: standard salary" in single["reply"]
+
+
+async def test_a_country_with_a_list_and_pay_rules_shows_both(api_context: Context) -> None:
+    client, _, _ = api_context
+    await _add_role("Data Engineer", "IE")
+    await _add_role("Standard salary", "IE", amount="€1")
+
+    listed = await _ask(client, "what are the routes for a data engineer in ireland", "NZ")
+    unlisted = await _ask(client, "what are the routes for a chef in ireland", "NZ")
+
+    for body in (listed, unlisted):
+        assert "- Standard salary" in body["reply"]
+
+
+async def test_main_routes_show_the_synced_salary_thresholds(api_context: Context) -> None:
+    client, _, _ = api_context
+    await _add_role("Standard salary", "IE", amount="€1")
+
+    body = await _ask(client, "how to immigrate to ireland", "NZ")
+
+    assert "- Standard salary (€1)" in body["reply"]

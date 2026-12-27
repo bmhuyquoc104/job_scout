@@ -3,7 +3,7 @@
 The list is a Word file: a table of SOC-3 / employment category / SOC-4 / employments, with the
 first two columns merged down across a group's rows and one employment per line in the last cell.
 Each employment is a role (its SOC-4 code in the `anzsco_code` column). The salary rules come from
-the permit page and are stored as roles too, like Germany's, so the monthly sync records changes.
+the permit page and are stored as pay rules (roles with an `amount`), so the sync records changes.
 """
 
 import io
@@ -12,7 +12,7 @@ import zipfile
 from xml.etree import ElementTree
 
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.green_list.parsing import SALARY_THRESHOLD, RoleRecord, html_to_text
+from job_scout.green_list.parsing import RoleRecord, html_to_text
 from job_scout.scraper import http_client
 
 LIST_URL = "https://enterprise.gov.ie/en/publications/publication-files/critical-skills-occupations-list.docx"
@@ -96,8 +96,9 @@ def _threshold(slug: str, title: str, amount: str, pathway: str) -> RoleRecord:
     return RoleRecord(
         record_id=slug,
         title=title,
-        anzsco_code=f"€{amount}",
-        industry=SALARY_THRESHOLD,
+        anzsco_code="",
+        amount=f"€{amount}",
+        industry="Salary threshold",
         tier=None,
         pathway=pathway,
         requirements="Minimum annual remuneration; a 2-year job offer",

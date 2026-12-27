@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from job_scout.scraper import normalization
+from job_scout.scraper.facts import job_facts
 
 
 def test_normalize_listing_uses_source_fallbacks_and_nested_fields() -> None:
@@ -26,7 +27,7 @@ def test_normalize_listing_uses_source_fallbacks_and_nested_fields() -> None:
         "listingDate": "2026-10-16T03:26:35Z",
     }
 
-    result = normalize(payload)
+    result = normalize(payload, country="NZ")
 
     assert result.model_dump() == {
         "source": "seek",
@@ -38,7 +39,6 @@ def test_normalize_listing_uses_source_fallbacks_and_nested_fields() -> None:
         "work_arrangements": ["Hybrid", "On-site"],
         "work_types": ["Full time"],
         "salary_label": "$80,000 per annum",
-        "pay_period": "Year",
         "url": "https://www.seek.co.nz/job/95307525",
     }
 
@@ -47,7 +47,7 @@ def test_normalize_listing_handles_missing_optional_fields() -> None:
     normalize = getattr(normalization, "normalize_listing", None)
     assert callable(normalize), "normalize_listing must exist"
 
-    result = normalize({"id": "job-2"})
+    result = normalize({"id": "job-2"}, country="NZ")
 
     assert result.company_name == ""
     assert result.location == ""
@@ -58,20 +58,24 @@ def test_normalize_listing_handles_missing_optional_fields() -> None:
 
 
 @pytest.mark.parametrize(
-    ("salary", "expected"),
+    ("salary", "period", "salary_min"),
     [
-        ("$1,000 per week", "Week"),
-        ("$4,000 a month", "Month"),
-        ("$90,000 per year", "Year"),
-        ("$90,000 per annum", "Year"),
-        ("$90,000 pa", "Year"),
-        ("Competitive", ""),
+        ("$30 per hour", "Hour", 62_400),
+        ("$30 an hour", "Hour", 62_400),
+        ("$400 per day", "Day", 104_000),
+        ("$1,000 per week", "Week", 52_000),
+        ("$4,000 a month", "Month", 48_000),
+        ("$90,000 per year", "Year", 90_000),
+        ("$90,000 per annum", "Year", 90_000),
+        ("$90,000 pa", "Year", 90_000),
+        ("Competitive salary package", "", None),
     ],
 )
-def test_get_pay_period_preserves_current_salary_rules(salary: str, expected: str) -> None:
-    get_pay_period = getattr(normalization, "get_pay_period", None)
-    assert callable(get_pay_period), "get_pay_period must exist"
-    assert get_pay_period(salary) == expected
+def test_one_reading_of_a_salary_label_gives_the_period_and_the_figures(
+    salary: str, period: str, salary_min: int | None
+) -> None:
+    facts = job_facts("Engineer", "", salary)
+    assert (facts["pay_period"], facts["annual_salary_min"]) == (period, salary_min)
 
 
 def test_normalize_text_collapses_whitespace() -> None:

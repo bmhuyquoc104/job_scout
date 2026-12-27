@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from job_scout.core.logging import configure_logging
 from job_scout.jobs.models import Job
 from job_scout.matching.fit import analyze_job
-from job_scout.scraper.normalization import classify_seniority, parse_salary
+from job_scout.scraper.normalization import classify_seniority, parse_salary, pay_period
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 def job_facts(position: str, description: str, salary_label: str) -> dict[str, Any]:
     salary_min, salary_max = parse_salary(salary_label)
     return {
+        "pay_period": pay_period(salary_label),
         "annual_salary_min": salary_min,
         "annual_salary_max": salary_max,
         "seniority": classify_seniority(position),

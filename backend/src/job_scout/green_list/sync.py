@@ -29,12 +29,13 @@ class SyncSummary:
     tier_changed: int = 0
     removed: int = 0
     restored: int = 0
+    amount_changed: int = 0
 
 
 async def apply_sync(
     session_factory: async_sessionmaker[AsyncSession],
     records: list[RoleRecord],
-    country: str = "NZ",
+    country: str,
 ) -> SyncSummary:
     """Bring one country's roles in line with the fetched list and record what changed.
 
@@ -80,6 +81,10 @@ async def apply_sync(
                 summary.tier_changed += 1
                 details = {"from_tier": role.tier, "to_tier": record.tier}
                 pending.append((role, GreenListEventType.TIER_CHANGED, details))
+            if role.is_pay_rule and role.amount != record.amount:
+                summary.amount_changed += 1
+                amounts = {"from_amount": role.amount, "to_amount": record.amount}
+                pending.append((role, GreenListEventType.AMOUNT_CHANGED, amounts))
             for field, value in _content(record).items():
                 if getattr(role, field) != value:
                     setattr(role, field, value)
@@ -105,6 +110,7 @@ def _content(record: RoleRecord) -> dict[str, Any]:
     return {
         "title": record.title,
         "anzsco_code": record.anzsco_code,
+        "amount": record.amount,
         "industry": record.industry,
         "tier": record.tier,
         "pathway": record.pathway,
@@ -132,7 +138,7 @@ FETCHERS: dict[str, Callable[[], Awaitable[list[RoleRecord]]]] = {
 
 
 async def sync_green_list(
-    session_factory: async_sessionmaker[AsyncSession] | None = None, country: str = "NZ"
+    session_factory: async_sessionmaker[AsyncSession] | None = None, *, country: str
 ) -> SyncSummary:
     """Fetch a country's occupation list and apply it. This is what the monthly task runs."""
     from job_scout.database import session_factory as default_session_factory
@@ -140,12 +146,14 @@ async def sync_green_list(
     records = await FETCHERS[country]()
     summary = await apply_sync(session_factory or default_session_factory, records, country)
     logger.info(
-        "%s occupation list synced: %d roles (%s), %d tier change(s), %d removed, %d restored",
+        "%s occupation list synced: %d roles (%s), %d tier change(s), %d removed, %d restored, "
+        "%d amount change(s)",
         country,
         len(records),
         "baseline" if summary.baseline else f"{summary.created} new",
         summary.tier_changed,
         summary.removed,
         summary.restored,
+        summary.amount_changed,
     )
     return summary

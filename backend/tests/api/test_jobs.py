@@ -306,6 +306,7 @@ async def test_facets_list_the_values_that_exist_for_the_filters(
     assert response.json() == {
         "arrangements": ["Hybrid", "On-site", "Remote"],
         "work_types": ["Contract/Temp", "Full time", "Part time"],
+        "sources": ["employmenthero", "seek"],
     }
     missing = await client.get("/api/categories/00000000-0000-7000-8000-000000000001/jobs/facets")
     assert missing.status_code == 404

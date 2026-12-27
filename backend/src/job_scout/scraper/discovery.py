@@ -3,13 +3,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.jobs.models import Job, JobEvent, JobEventType
+from job_scout.scraper.lifecycle import get_enabled_category, mark_seen, save_drafts
 from job_scout.scraper.models import JobDraft
-from job_scout.scraper.persistence import get_enabled_category, save_drafts
 from job_scout.scraper.sources import SOURCES
 
 logger = logging.getLogger(__name__)
@@ -39,7 +38,7 @@ async def _saved_descriptions(
 
 
 async def discover(
-    session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str = "seek"
+    session_factory: async_sessionmaker[AsyncSession], category_id: UUID, source: str
 ) -> DiscoverySummary:
     """Save every job the source lists as a draft.
 
@@ -65,12 +64,28 @@ async def discover(
         page_number = 0
         async for page in spec.listing(category, saved):
             page_number += 1
-            rows = []
+            rows, unreadable = [], []
             for external_id, payload in page:
-                if external_id not in seen:
-                    seen.add(external_id)
+                if external_id in seen:
+                    continue
+                seen.add(external_id)
+                if payload is None:
+                    unreadable.append(external_id)
+                else:
                     rows.append((external_id, payload))
+            if page_number == 1 and unreadable and not rows:  # a broken parser, not one ad
+                raise AppError(
+                    ErrorCode.SCRAPE_SOURCE_ERROR, f"{source}: nothing readable on the first page"
+                )
             await save_drafts(session_factory, category_id, rows, source=source)
+            await mark_seen(session_factory, category_id, unreadable, source=source)
+            if unreadable:
+                logger.warning(
+                    "%s page %d: %d job(s) listed but unreadable",
+                    source,
+                    page_number,
+                    len(unreadable),
+                )
             summary.fetched += len(rows)
             logger.info(
                 "%s page %d: %d jobs, %d new, %d total",
@@ -90,79 +105,3 @@ async def discover(
         raise AppError(ErrorCode.SCRAPE_SOURCE_ERROR) from exc
     logger.info("%s discovery complete: %d job(s) seen", source, summary.fetched)
     return summary
-
-
-async def reconcile_active_jobs(
-    session_factory: async_sessionmaker[AsyncSession],
-    category_id: UUID,
-    scan_started_at: datetime,
-    source: str = "seek",
-) -> None:
-    """Open/close this source's jobs by whether the scan saw them; other sources are untouched.
-
-    An ad that failed the employer check counts as not seen. Only an eligible ad reopens a job
-    here: one waiting to be checked again reopens when it is promoted.
-    """
-    seen_ids = select(JobDraft.external_id).where(
-        JobDraft.category_id == category_id,
-        JobDraft.source == source,
-        JobDraft.last_seen_at >= scan_started_at,
-        JobDraft.status != "ineligible",
-    )
-    eligible_ids = seen_ids.where(JobDraft.status == "eligible")
-    async with session_factory() as session, session.begin():
-        # A draft still waiting to be enriched whose ad has gone must not surface as a new job.
-        await session.execute(
-            update(JobDraft)
-            .where(
-                JobDraft.category_id == category_id,
-                JobDraft.source == source,
-                JobDraft.status.in_(["pending", "failed"]),
-                JobDraft.last_seen_at < scan_started_at,
-            )
-            .values(status="delisted")
-        )
-        reopened = await session.scalars(
-            update(Job)
-            .where(
-                Job.category_id == category_id,
-                Job.source == source,
-                Job.external_id.in_(eligible_ids),
-                Job.is_active.is_(False),
-            )
-            .values(is_active=True, last_seen_at=func.now(), updated_at=func.now())
-            .returning(Job.id)
-        )
-        reopened_ids = list(reopened)
-        await session.execute(
-            update(Job)
-            .where(
-                Job.category_id == category_id,
-                Job.source == source,
-                Job.external_id.in_(seen_ids),
-                Job.is_active.is_(True),
-            )
-            .values(last_seen_at=func.now(), updated_at=func.now())
-        )
-        closed = await session.scalars(
-            update(Job)
-            .where(
-                Job.category_id == category_id,
-                Job.source == source,
-                Job.external_id.not_in(seen_ids),
-                Job.is_active.is_(True),
-            )
-            .values(is_active=False, updated_at=func.now())
-            .returning(Job.id)
-        )
-        closed_ids = list(closed)
-        session.add_all(
-            [
-                JobEvent(job_id=job_id, category_id=category_id, event_type=event_type)
-                for event_type, job_ids in (
-                    (JobEventType.REOPENED, reopened_ids),
-                    (JobEventType.CLOSED, closed_ids),
-                )
-                for job_id in job_ids
-            ]
-        )

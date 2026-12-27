@@ -1,6 +1,6 @@
 import { sourceLabel } from "./client";
 import { SENIORITY_LABELS } from "./labels";
-import { DEFAULT_PARAMS, type JobParams } from "./jobParams";
+import { DEFAULT_PARAMS, OPTIONS, type JobParams } from "./jobParams";
 
 /** The columns that can be filtered, in table order. Each owns one or more URL parameters. */
 export const FILTER_FIELDS = [
@@ -71,10 +71,6 @@ export function clearAllFilters(): Partial<JobParams> {
   return Object.assign({}, ...FILTER_FIELDS.map(clearFilter));
 }
 
-const STATUS_LABELS = { open: "Open", closed: "Closed", all: "All" };
-const SALARY_LABELS = { any: "any", listed: "has a figure", unlisted: "no figure" };
-const VISA_LABELS = { any: "any", offered: "offered", not_mentioned: "not mentioned" };
-
 /** Short text for the active-filter chip of a column. */
 export function describeFilter(params: JobParams, field: FilterField, currency = "$"): string {
   switch (field) {
@@ -83,7 +79,7 @@ export function describeFilter(params: JobParams, field: FilterField, currency =
     case "location":
       return `contains "${params[field]}"`;
     case "status":
-      return STATUS_LABELS[params.status];
+      return OPTIONS.status[params.status];
     case "arrangement":
     case "work_type":
       return params[field].join(", ");
@@ -91,7 +87,7 @@ export function describeFilter(params: JobParams, field: FilterField, currency =
       return params.seniority.map((level) => SENIORITY_LABELS[level] ?? level).join(", ");
     case "salary":
       return [
-        params.salary !== "any" ? SALARY_LABELS[params.salary] : "",
+        params.salary !== "any" ? OPTIONS.salary[params.salary].toLowerCase() : "",
         params.min_salary ? `at least ${currency}${Number(params.min_salary).toLocaleString("en-NZ")}/yr` : "",
       ]
         .filter(Boolean)
@@ -99,7 +95,7 @@ export function describeFilter(params: JobParams, field: FilterField, currency =
     case "source":
       return params.source ? sourceLabel(params.source) : "";
     case "visa":
-      return VISA_LABELS[params.visa];
+      return OPTIONS.visa[params.visa].toLowerCase();
     case "listed":
       return `${params.listed_from || "…"} to ${params.listed_to || "…"}`;
   }

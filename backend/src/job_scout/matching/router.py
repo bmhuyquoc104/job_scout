@@ -21,6 +21,4 @@ async def match_cv(
     request: MatchRequest, session: Annotated[AsyncSession, Depends(get_session)]
 ) -> list[JobMatch]:
     """Rank every open job in a country against CV skills, so a saved CV needs no re-upload."""
-    return await service.match_jobs(
-        session, request.skills, request.country, request.years, request.limit, request.visa_only
-    )
+    return await service.match_jobs(session, request.skills, request.country, request.years)

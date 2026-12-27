@@ -37,8 +37,6 @@ class CvSkills(BaseModel):
 
 class MatchRequest(BaseModel):
     years: int | None = Field(default=None, ge=0, le=60)
-    limit: int | None = Field(default=None, ge=1, le=500)  # keep only the best N
-    visa_only: bool = False  # keep only jobs that offer visa sponsorship
     skills: list[Annotated[str, StringConstraints(min_length=1, max_length=30)]] = Field(
         min_length=1, max_length=5000
     )

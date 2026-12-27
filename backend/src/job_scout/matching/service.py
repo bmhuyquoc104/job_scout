@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from job_scout.categories.models import Category
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.jobs.models import Job
+from job_scout.jobs.service import open_jobs
 from job_scout.matching.fit import (
     SPONSOR_BONUS,
     cv_years,
@@ -47,8 +48,6 @@ def rank_jobs(
     cv_skills: set[str],
     jobs: Sequence[Any],
     years: int | None = None,
-    limit: int | None = None,
-    visa_only: bool = False,
 ) -> list[JobMatch]:
     """Score each job by how much of its skill list the CV covers.
 
@@ -60,8 +59,6 @@ def rank_jobs(
     The score is then scaled down when the job's `required_years` exceed the CV's `years`
     (steeply) or fall below them (mildly), and raised when the ad offers visa sponsorship (only
     if the CV matches at least one skill, so sponsorship alone never ranks an unrelated job).
-
-    `visa_only` and `limit` are applied after ranking; weights still use every job.
 
     shortcut: whole-name skill matching from a hand-kept list (see skills.py), computed per
     request; upgrade to embeddings if the list cannot keep up with the jobs.
@@ -79,10 +76,8 @@ def rank_jobs(
         score = round(min(100, score + SPONSOR_BONUS) if job.visa_sponsor and score else score)
         scored.append((score, job, skills))
     ranked = sorted(scored, key=lambda item: -item[0])  # ties keep newest first
-    if visa_only:
-        ranked = [item for item in ranked if item[1].visa_sponsor]
     matches = []
-    for score, job, skills in ranked[:limit]:
+    for score, job, skills in ranked:
         missing = sorted(skills - cv_skills, key=lambda skill: (-demand[skill], skill))
         matches.append(
             JobMatch(
@@ -112,8 +107,6 @@ async def match_jobs(
     skills: list[str],
     country: str,
     years: int | None = None,
-    limit: int | None = None,
-    visa_only: bool = False,
 ) -> list[JobMatch]:
     cv = {skill.lower() for skill in skills} & SKILL_KEYS
     jobs = (
@@ -131,8 +124,8 @@ async def match_jobs(
                 Job.visa_sponsor,
             )
             .join(Category, Category.id == Job.category_id)
-            .where(Job.is_active.is_(True), Category.country == country)
+            .where(*open_jobs(country))
             .order_by(Job.listed_at.desc().nulls_last())
         )
     ).all()
-    return await asyncio.to_thread(rank_jobs, cv, jobs, years, limit, visa_only)
+    return await asyncio.to_thread(rank_jobs, cv, jobs, years)

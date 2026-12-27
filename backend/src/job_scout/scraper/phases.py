@@ -6,8 +6,9 @@ from sqlalchemy import select
 from job_scout.categories.models import Category
 from job_scout.core.errors import AppError, ErrorCode
 from job_scout.database import session_factory
-from job_scout.scraper.discovery import discover, reconcile_active_jobs
+from job_scout.scraper.discovery import discover
 from job_scout.scraper.enrichment import enrich
+from job_scout.scraper.lifecycle import reconcile_active_jobs
 from job_scout.scraper.runner import run
 from job_scout.scraper.sources import SOURCES
 from job_scout.scraper.summary import ScrapeSummary
@@ -23,7 +24,7 @@ async def _category_id(slug: str) -> UUID:
     return category.id
 
 
-async def enabled_category_slugs(only: str | None = None, source: str = "seek") -> list[str]:
+async def enabled_category_slugs(only: str | None, source: str) -> list[str]:
     """Categories a run covers: all enabled ones (that the source has), or just `only`."""
     query = (
         select(Category.slug)
@@ -39,13 +40,13 @@ async def enabled_category_slugs(only: str | None = None, source: str = "seek") 
     return [only]
 
 
-async def discover_phase(slug: str, source: str = "seek") -> str:
+async def discover_phase(slug: str, source: str) -> str:
     """Save listings as drafts; return the scan start time for the reconcile phase."""
     summary = await discover(session_factory, await _category_id(slug), source)
     return summary.scan_started_at.isoformat()
 
 
-async def reconcile_phase(slug: str, scan_started_at: str, source: str = "seek") -> None:
+async def reconcile_phase(slug: str, scan_started_at: str, source: str) -> None:
     """Mark jobs seen in the scan active and all others inactive."""
     category_id = await _category_id(slug)
     try:
@@ -55,9 +56,9 @@ async def reconcile_phase(slug: str, scan_started_at: str, source: str = "seek")
     await reconcile_active_jobs(session_factory, category_id, scan_start, source)
 
 
-async def enrich_phase(slug: str, source: str = "seek") -> ScrapeSummary:
+async def enrich_phase(slug: str, source: str) -> ScrapeSummary:
     return await enrich(session_factory, await _category_id(slug), source)
 
 
-async def run_all_phases(slug: str, source: str = "seek") -> ScrapeSummary:
+async def run_all_phases(slug: str, source: str) -> ScrapeSummary:
     return await run(session_factory, await _category_id(slug), source)

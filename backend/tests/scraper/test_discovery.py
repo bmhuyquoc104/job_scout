@@ -38,7 +38,7 @@ async def test_discovery_persists_pending_drafts_without_enrichment(
     monkeypatch.setattr(seek_client, "fetch_search_page", fetch_page)
     monkeypatch.setattr(immigration_client, "check_accreditation", unexpected_enrichment)
 
-    summary = await discovery.discover(factory, category_id)
+    summary = await discovery.discover(factory, category_id, source="seek")
 
     async with factory() as session:
         draft = await session.scalar(
@@ -79,7 +79,7 @@ async def test_pagination_continues_until_seek_returns_zero_total_count(
     monkeypatch.setattr(immigration_client, "check_accreditation", accreditation)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
-    summary = await run(factory, category_id)
+    summary = await run(factory, category_id, source="seek")
 
     async with factory() as session:
         drafts = (await session.scalars(select(JobDraft).order_by(JobDraft.external_id))).all()
@@ -120,7 +120,7 @@ async def test_pagination_stops_at_maximum_page_limit(
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
     with pytest.raises(AppError):
-        await run(factory, category_id)
+        await run(factory, category_id, source="seek")
 
     assert calls == [1, 2]
 
@@ -157,7 +157,7 @@ async def test_pagination_failure_does_not_inactivate_unseen_jobs(
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
     with pytest.raises(AppError):
-        await run(factory, category_id)
+        await run(factory, category_id, source="seek")
 
     async with factory() as session:
         job = await session.scalar(select(Job).where(Job.external_id == "old-unseen"))
@@ -194,7 +194,7 @@ async def test_repeated_nonempty_pages_fail_closed_instead_of_looping_forever(
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
 
     with pytest.raises(AppError):
-        await run(factory, category_id)
+        await run(factory, category_id, source="seek")
 
     assert calls == [1, 2]
 
@@ -212,7 +212,7 @@ async def test_discovery_logs_which_response_check_failed(
     monkeypatch.setattr(seek_client, "fetch_search_page", fetch_page)
 
     with pytest.raises(AppError) as error:
-        await discovery.discover(factory, category_id)
+        await discovery.discover(factory, category_id, source="seek")
 
     assert error.value.code is ErrorCode.SCRAPE_SOURCE_ERROR
     assert "totalCount" in caplog.text
@@ -243,7 +243,7 @@ async def test_drafts_are_saved_once_per_seek_page(
     monkeypatch.setattr(discovery, "save_drafts", spy)
     monkeypatch.setattr(seek_client, "fetch_search_page", fetch_page)
 
-    summary = await discovery.discover(factory, category_id)
+    summary = await discovery.discover(factory, category_id, source="seek")
 
     assert batches == [3, 3]
     assert summary.fetched == 6
@@ -277,7 +277,7 @@ async def test_changed_payload_resets_attempts_and_makes_a_draft_pending_again(
 
     monkeypatch.setattr(seek_client, "fetch_search_page", fetch_page)
 
-    await discovery.discover(factory, category_id)
+    await discovery.discover(factory, category_id, source="seek")
 
     async with factory() as session:
         draft = await session.scalar(select(JobDraft).where(JobDraft.external_id == "reset-me"))

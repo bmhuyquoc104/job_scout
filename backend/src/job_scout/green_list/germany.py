@@ -2,13 +2,13 @@
 
 Germany has no priority-occupation list for IT: the rule is a minimum gross salary, with a lower
 one for shortage occupations, IT specialists and new graduates. Each threshold is stored as a role
-(its amount in the `anzsco_code` column) so the monthly sync records when the figures change.
+(with its `amount`) so the monthly sync records when the figures change.
 """
 
 import re
 
 from job_scout.core.errors import AppError, ErrorCode
-from job_scout.green_list.parsing import SALARY_THRESHOLD, RoleRecord, html_to_text
+from job_scout.green_list.parsing import RoleRecord, html_to_text
 from job_scout.scraper import http_client
 
 URL = (
@@ -26,8 +26,9 @@ def _role(slug: str, title: str, amount: str, year: str, pathway: str) -> RoleRe
     return RoleRecord(
         record_id=slug,
         title=title,
-        anzsco_code=f"€{amount}",
-        industry=f"{SALARY_THRESHOLD} {year}",
+        anzsco_code="",
+        amount=f"€{amount}",
+        industry=f"Salary threshold {year}",
         tier=None,
         pathway=pathway,
         requirements="Minimum gross annual salary",
